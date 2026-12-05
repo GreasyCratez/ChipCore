@@ -1,0 +1,27 @@
+# 07_three_terminals_sn; original GreasyCratez composition.
+chipcore 1 44100 149940
+0 tempo 150
+0 param chip 5
+0 param run 1
+0 param clock 2
+0 param ticks 2
+0 param s1 0
+0 param s2 5
+0 param s3 9
+0 param s4 -2
+0 on 50 108
+19845 off 50
+26460 on 57 90
+33994 off 57
+39690 on 55 99
+55125 off 55
+59535 on 58 87
+67253 off 58
+70560 on 53 113
+89854 off 53
+94815 on 60 93
+101981 off 60
+108045 on 55 101
+118703 off 55
+123480 on 50 105
+137813 off 50

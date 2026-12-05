@@ -1,0 +1,201 @@
+{
+  "kit": "mono",
+  "qlinkGroups": "rows",
+  "pages": [
+    {
+      "name": "MAIN",
+      "controls": [
+        {
+          "param": "Volume",
+          "widget": "knob"
+        },
+        {
+          "param": "Level",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape",
+          "widget": "knob"
+        },
+        {
+          "param": "Decay",
+          "widget": "knob"
+        },
+        {
+          "param": "Noise Rate",
+          "widget": "knob"
+        },
+        {
+          "param": "Chip",
+          "widget": "knob"
+        },
+        {
+          "param": "Lane",
+          "widget": "switch"
+        },
+        {
+          "param": "Stack",
+          "widget": "switch"
+        }
+      ]
+    },
+    {
+      "name": "TRACKER",
+      "controls": [
+        {
+          "param": "Step 1",
+          "widget": "fader",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "Step 2",
+          "widget": "fader",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "Step 3",
+          "widget": "fader",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "Step 4",
+          "widget": "fader",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "Length",
+          "widget": "knob"
+        },
+        {
+          "param": "Ticks",
+          "widget": "knob"
+        },
+        {
+          "param": "Clock",
+          "widget": "switch"
+        },
+        {
+          "param": "Run",
+          "widget": "switch"
+        }
+      ]
+    },
+    {
+      "name": "KEYGEN",
+      "controls": [
+        {
+          "param": "Serial",
+          "widget": "knob"
+        },
+        {
+          "param": "PWM Depth",
+          "widget": "knob"
+        },
+        {
+          "param": "Filter Sweep",
+          "widget": "knob"
+        },
+        {
+          "param": "Sweep Time",
+          "widget": "knob"
+        },
+        {
+          "param": "Vibrato",
+          "widget": "knob"
+        },
+        {
+          "param": "Vib Speed",
+          "widget": "knob"
+        },
+        {
+          "param": "Echo",
+          "widget": "knob"
+        },
+        {
+          "param": "Echo Ticks",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "DIPS",
+      "controls": [
+        {
+          "param": "Velocity",
+          "widget": "switch"
+        },
+        {
+          "param": "Mono",
+          "widget": "switch"
+        },
+        {
+          "param": "Glide",
+          "widget": "switch"
+        },
+        {
+          "param": "Bounce",
+          "widget": "switch"
+        },
+        {
+          "param": "Key Sync",
+          "widget": "switch"
+        },
+        {
+          "param": "LED Filter",
+          "widget": "switch"
+        },
+        {
+          "param": "Wide",
+          "widget": "switch"
+        },
+        {
+          "param": "Echo Pong",
+          "widget": "switch"
+        }
+      ]
+    },
+    {
+      "name": "BENT",
+      "controls": [
+        {
+          "param": "Clock Lift",
+          "widget": "knob"
+        },
+        {
+          "param": "Data Line",
+          "widget": "knob"
+        },
+        {
+          "param": "Row Short",
+          "widget": "knob"
+        },
+        {
+          "param": "Tick Drag",
+          "widget": "knob"
+        },
+        {
+          "param": "Gate Tear",
+          "widget": "knob"
+        },
+        {
+          "param": "Bus Bleed",
+          "widget": "knob"
+        },
+        {
+          "param": "Pins",
+          "widget": "switch"
+        },
+        {
+          "param": "Bend",
+          "widget": "switch"
+        }
+      ]
+    }
+  ],
+  "style": {
+    "background": "ff101012",
+    "accent": "ffe2262b",
+    "text": "ffffffff",
+    "muted": "ff6a6a6c"
+  }
+}

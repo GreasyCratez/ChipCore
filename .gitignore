@@ -1,0 +1,14 @@
+# Generated builds, skins and bundles (including desktop outputs).
+build/
+dist/
+release/
+skins/
+.deps/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local working notes (history, research, planning): not published
+notes-local/

@@ -1,0 +1,48 @@
+# 08_loose_contact_2a03_bent; original GreasyCratez composition.
+chipcore 1 44100 149940
+0 tempo 150
+0 param chip 0
+0 param shape 0
+0 param run 1
+0 param s2 7
+0 param s3 12
+0 param s4 -5
+0 param ticks 3
+0 param b_row 73
+0 param b_tick 35
+0 param b_pins 1
+0 param b_on 1
+0 on 62 114
+7718 off 62
+9923 on 69 86
+12495 off 69
+13230 on 72 92
+15803 off 72
+17640 on 76 110
+24255 bend 10922
+29216 bend 8192
+32340 off 76
+35280 on 74 94
+40793 off 74
+41895 on 69 82
+45203 off 69
+48510 on 65 106
+59535 off 65
+63945 on 60 72
+67620 off 60
+70560 on 62 112
+78278 off 62
+80483 on 67 85
+83055 off 67
+83790 on 71 94
+86730 off 71
+88200 on 74 112
+101063 off 74
+103635 on 77 90
+107310 off 77
+109148 on 76 96
+115395 off 76
+119070 on 67 86
+123113 off 67
+125685 on 69 109
+138180 off 69

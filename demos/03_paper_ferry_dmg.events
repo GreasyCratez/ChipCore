@@ -1,0 +1,22 @@
+# 03_paper_ferry_dmg; original GreasyCratez composition.
+chipcore 1 44100 149940
+0 tempo 150
+0 param chip 2
+0 param lane 1
+0 param shape 2
+0 on 67 106
+21499 off 67
+26460 on 70 93
+38404 off 70
+44100 on 65 98
+52001 off 65
+57330 on 62 89
+67069 off 62
+70560 on 60 110
+92610 off 60
+94815 on 64 88
+101063 off 64
+104738 on 69 102
+121643 off 69
+125685 on 67 101
+137813 off 67
