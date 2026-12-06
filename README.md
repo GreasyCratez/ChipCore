@@ -73,6 +73,13 @@ Put this folder in `plugins/ChipCore` of the [MPC Plugin SDK](https://github.com
 
 The output is `build/GreasyCratez - VST - ChipCore`. A desktop VST3 build of the same engine is in [desktop/](desktop/README.md).
 
+## Contact
+
+Found a bug? Open an issue here with the plugin version, your MPC model and MPC OS version.
+Anything else: [support@greasy.wtf](mailto:support@greasy.wtf). Announcements:
+[X @GreasyCratez](https://x.com/GreasyCratez) and [Instagram @greasy.wtf](https://instagram.com/greasy.wtf).
+All GreasyCratez plugins: [greasy.wtf/?Cratez](https://greasy.wtf/?Cratez).
+
 ## Licence
 
 MIT, Copyright (c) 2026 GreasyCratez ([LICENSE](LICENSE)). Some chip units adapt MIT and BSD-3-Clause code. The credits and full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The fonts are SIL OFL 1.1 (`tools/fonts/`).
