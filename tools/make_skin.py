@@ -563,6 +563,40 @@ def logo(d, x, y, scale, slash=(226, 38, 43, 255)):
     return w
 
 
+_GREASY = None
+
+
+def greasy_alpha(w=None, h=None):
+    """The Greasy.wtf logo (dripping Greasy script and the .wtf crate) as an L mask, w pixels wide or h tall. It comes
+    from greasy_wtf.png beside this file, so the panel shows through the crate's lattice."""
+    global _GREASY
+    if _GREASY is None:
+        _GREASY = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greasy_wtf.png")).convert("L")
+    if h is None:
+        h = w * _GREASY.height / _GREASY.width
+    h = max(1, int(round(h)))
+    w = max(1, int(round(_GREASY.width * h / _GREASY.height)))
+    return _GREASY.resize((w, h), Image.LANCZOS)
+
+
+def greasy_mark(im, x, y, h, col, a=255, anchor="lt"):
+    """Our mark, the Greasy.wtf logo, h pixels tall in one ink col, laid on im (RGB or RGBA). anchor is two letters,
+    l/m/r then t/m/b, for the point x, y. Returns the box it took (x0, y0, w, h)."""
+    m = greasy_alpha(h=h)
+    w, h = m.size
+    if a < 255:
+        m = m.point(lambda v: v * a // 255)
+    x0 = int(round(x - {"l": 0, "m": w / 2, "r": w}[anchor[0]]))
+    y0 = int(round(y - {"t": 0, "m": h / 2, "b": h}[anchor[1]]))
+    if im.mode == "RGBA":
+        lay = Image.new("RGBA", (w, h), tuple(col[:3]) + (0,))
+        lay.putalpha(m)
+        im.alpha_composite(lay, (x0, y0))
+    else:
+        im.paste(tuple(col[:3]), (x0, y0, x0 + w, y0 + h), m)
+    return x0, y0, w, h
+
+
 def header(im, title, subtitle, dark=(20, 20, 23)):
     d = ImageDraw.Draw(im)
     im.alpha_composite(vgrad(W, 64, dark + (255,), tuple(max(0, v - 8) for v in dark) + (255,)), (0, 0))
@@ -572,9 +606,9 @@ def header(im, title, subtitle, dark=(20, 20, 23)):
     d.line((356, 16, 356, 50), fill=(70, 70, 78, 255), width=2)
     ptext(d, (378, 18), title, 3, (238, 236, 230, 255))
     text(d, (379, 50), subtitle, 16, (150, 150, 160, 255))
-    sig = Image.new("RGBA", (300, 64))
-    text(ImageDraw.Draw(sig), (290, 30), "GreasyCratez", 30, (226, 38, 43, 255), anchor="rm", face=FONT_MARKER)
-    im.alpha_composite(sig, (W - 330, 0))
+    # our mark: the Greasy.wtf logo in the red of the logo's slash, right-aligned before the power LED
+    greasy_mark(im, W - 40, 33, 42, (226, 38, 43), anchor="rm")
+    d = ImageDraw.Draw(im)
     d.ellipse((W - 26, 26, W - 14, 38), fill=(226, 38, 43, 255))         # power LED
     led = layer()
     ImageDraw.Draw(led).ellipse((W - 30, 22, W - 10, 42), fill=(255, 60, 60, 120))
