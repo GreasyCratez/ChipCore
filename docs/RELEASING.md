@@ -30,6 +30,10 @@ legal in a folder name).
    `{ "version": "0.2.0", "device": "MPC Key 61", "firmware": "3.10.1.12", "date": "YYYY-MM-DD" }`.
    `version` must be the release you are about to publish. A 64-bit MPC test needs `(Gen2)` in `device`.
    No device test means the plugin lists as Listed (no badge), not Verified. Never record a test that did not happen.
+   While it is on the MPC, measure its CPU too: run open-mpc's `tools/bench.sh <the .so> <device-ip> -j` (in
+   `<sdk>/.sdk-tools/open-mpc`; see its docs/BENCH.md) and save the output as `bench.txt` in this repo's root
+   (`bench-<id>.txt` in a repo that ships more than one plugin). `release.py` passes it on, so the release lists the
+   CPU figure the catalog asks for. A PC run says nothing about an MPC, so only commit a device run.
 4. **Screenshot.** `build_all.py` writes `docs/screenshots/chipcore.png` (1280 x 640) from the offline render of the
    MAIN page. It has no manufacturer names or logos. Pin the `screenshot` URL in `catalog/chipcore.json` to the new tag.
 5. **Release files.** `python tools/release.py` checks the catalog entry, then makes `release/chipcore/`:
