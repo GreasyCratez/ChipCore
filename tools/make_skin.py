@@ -563,6 +563,31 @@ def logo(d, x, y, scale, slash=(226, 38, 43, 255)):
     return w
 
 
+def crate_mark(im, x, y, s, col, a=255):
+    """Our mark's record crate, filled: two sleeves standing in a slatted crate with a hand hole. Top left at x, y; it
+    is 32 x 30 units of s pixels. Drawn at 4 x into a mask and laid on im (RGB or RGBA) in col."""
+    k = 4
+    u = s * k
+    w, h = int(32 * u) + k, int(30 * u) + k
+    m = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(m)
+    md.rectangle([6 * u, 0, 26 * u, 6 * u], fill=255)                                     # the sleeves
+    md.rectangle([2 * u, 4 * u, 30 * u, 10 * u], fill=255)
+    md.rectangle([0, 9 * u, 32 * u, 30 * u], fill=255)                                     # the crate
+    for j in range(3):
+        md.rectangle([3 * u, (13 + j * 6) * u, 29 * u, (14.5 + j * 6) * u], fill=0)         # slats
+    md.rounded_rectangle([11 * u, 11 * u, 21 * u, 14 * u], radius=u, fill=0)              # hand hole
+    m = m.resize((max(1, w // k), max(1, h // k)), Image.LANCZOS)
+    m = m.point(lambda v: v * a // 255)
+    pos = (int(round(x)), int(round(y)))
+    if im.mode == "RGBA":
+        lay = Image.new("RGBA", m.size, tuple(col[:3]) + (0,))
+        lay.putalpha(m)
+        im.alpha_composite(lay, pos)
+    else:
+        im.paste(tuple(col[:3]), pos + (pos[0] + m.width, pos[1] + m.height), m)
+
+
 def header(im, title, subtitle, dark=(20, 20, 23)):
     d = ImageDraw.Draw(im)
     im.alpha_composite(vgrad(W, 64, dark + (255,), tuple(max(0, v - 8) for v in dark) + (255,)), (0, 0))
@@ -572,9 +597,14 @@ def header(im, title, subtitle, dark=(20, 20, 23)):
     d.line((356, 16, 356, 50), fill=(70, 70, 78, 255), width=2)
     ptext(d, (378, 18), title, 3, (238, 236, 230, 255))
     text(d, (379, 50), subtitle, 16, (150, 150, 160, 255))
-    sig = Image.new("RGBA", (300, 64))
-    text(ImageDraw.Draw(sig), (290, 30), "GreasyCratez", 30, (226, 38, 43, 255), anchor="rm", face=FONT_MARKER)
-    im.alpha_composite(sig, (W - 330, 0))
+    # our mark: the crate and GREASYCRATEZ in the red of the logo's slash, right-aligned before the power LED
+    red, f, tr = (226, 38, 43), font(18, FONT_BOLD), 1.6
+    word = "GREASYCRATEZ"
+    x = W - 40 - (sum(d.textlength(ch, font=f) for ch in word) + tr * (len(word) - 1))
+    crate_mark(im, x - 30, 22, 0.66, red)
+    for ch in word:
+        d.text((x, 32), ch, font=f, fill=red + (255,), anchor="lm")
+        x += d.textlength(ch, font=f) + tr
     d.ellipse((W - 26, 26, W - 14, 38), fill=(226, 38, 43, 255))         # power LED
     led = layer()
     ImageDraw.Draw(led).ellipse((W - 30, 22, W - 10, 42), fill=(255, 60, 60, 120))
