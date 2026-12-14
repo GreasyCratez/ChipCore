@@ -32,12 +32,35 @@ inline constexpr auto tndMix = mixerTable<203>(163.67f,24329.f);
 
 constexpr auto patchWaves() noexcept {
     // Four original instrument patches, not boot ROM data. Only one 16-byte image plays.
-    std::array<std::array<std::uint8_t,16>,4> out{};
+    // Bank 4 holds the WAVE RAM register's custom wave (0.3.0).
+    std::array<std::array<std::uint8_t,16>,5> out{};
     for (int i=0;i<32;++i) {
         int values[] = {triangle(i), i/2, i<16 ? 15 : 0, (i/2 + ((i*3)&15))/2};
         for (int w=0;w<4;++w) out[w][i/2] |= std::uint8_t(values[w] << ((i&1)?0:4));
     }
     return out;
+}
+// Fifteen more original 4-bit, 32-sample waves for the WAVE RAM register (1..15).
+constexpr int sin32[32] = {8,9,11,12,13,14,15,15,15,15,15,14,13,12,11,9,8,6,4,3,2,1,0,0,0,0,0,1,2,3,4,6};
+constexpr int customWave(int n, int i) noexcept {
+    const int s = sin32[i&31], s2 = sin32[(2*i)&31], s3 = sin32[(3*i)&31];
+    switch (n) {
+        case 1: return s;                                   // sine
+        case 2: return i < 16 ? s : 8;                      // half sine
+        case 3: return 2*sin32[i&15]-15;                    // rectified sine
+        case 4: return i < 16 ? 15 : 0;                     // square
+        case 5: return 15 - i/2;                            // saw down
+        case 6: return i < 8 ? 15 : 0;                      // pulse 25 %
+        case 7: return (s + s2) / 2;                        // organ
+        case 8: return (i/8)*5;                             // four steps
+        case 9: return (triangle(i) + (i < 16 ? 15 : 0)) / 2; // triangle + square
+        case 10: return 15 - (i%16);                        // saw, two cycles
+        case 11: return i < 4 ? 15 : 0;                     // thin pulse (clav)
+        case 12: return (s + s3) / 2;                       // vox
+        case 13: return (s * sin32[(5*i)&31]) / 15;         // bell-ish product
+        case 14: return (i%8 < 2) ? 0 : 15 - i/2;           // notched saw (buzz)
+        default: return int((std::uint32_t(i*2654435761u) >> 28) & 15u); // fixed noise wave
+    }
 }
 } // namespace console_detail
 
@@ -60,8 +83,8 @@ class ConsoleBank {
     std::uint32_t fraction_=0;
     std::uint16_t lfsr_=1;
     bool shortNoise_=false;
-    std::array<std::array<std::uint8_t,16>,4> waves_=console_detail::patchWaves();
-    int waveBank_=0, waveBuffer_=0, fetchAge_=8;
+    std::array<std::array<std::uint8_t,16>,5> waves_=console_detail::patchWaves();
+    int waveBank_=0, waveBuffer_=0, fetchAge_=8, customWave_=0;
 
     static constexpr int dmcCapacity_=4081;
     std::array<std::uint8_t,dmcCapacity_> dmcBytes_{};
@@ -264,7 +287,7 @@ public:
         } else {
             if (trigger) c.lastHz=-1; // note-on restores tuned period after sweep
             pitch(slot,hz);
-            if (gb() && slot==2) waveBank_=c.shape;
+            if (gb() && slot==2) waveBank_=customWave_?4:c.shape;
         }
         if (!trigger) return;
         c.routed=c.on=c.ticking=true;
@@ -334,6 +357,14 @@ public:
         if (shift>=14) { c.ticking=false; return; }
         c.interval=int((div?16*div:8)<<shift);
         if (c.on && !c.ticking) c.ticking=true;
+    }
+    // WAVE RAM register (0.3.0): 0 = the Shape's patch wave, 1..15 = an original custom wave.
+    void setCustomWave(int n) noexcept {
+        n=console_detail::bounded(n,0,15);
+        if (n==customWave_) return;
+        customWave_=n;
+        if (n) for (int b=0;b<16;++b)
+            waves_[4][b]=std::uint8_t((console_detail::customWave(n,2*b)<<4)|console_detail::customWave(n,2*b+1));
     }
     void setWaveByte(int offset,std::uint8_t value) noexcept {
         if (unsigned(offset)<16u) waves_[waveBank_][offset]=value;

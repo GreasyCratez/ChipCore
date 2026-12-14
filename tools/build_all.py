@@ -47,6 +47,13 @@ def tests():
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"])
 
 
+def chip_controls():
+    """CHIP page register text from core/chip_controls.h, for the skin generator."""
+    binary = OUT / ("dump_controls" + EXE)
+    run(compiler() + ["-std=c++17", "-O1", "-I.", "-Icore", ROOT / "tools/dump_controls.cpp", "-o", binary])
+    run([binary, OUT / "chip_controls.json"])
+
+
 def catalog_screenshot(preview, dest, size=(1280, 640)):
     """Centre the 1280 x 628 tab render on a 1280 x 640 canvas.
     The top and bottom bands repeat the page's own edge rows, so no new colour is added."""
@@ -69,11 +76,12 @@ def main():
     cli.add_argument("action", choices=["all", "test"], nargs="?", default="all")
     args = cli.parse_args()
     OUT.mkdir(exist_ok=True)
+    build = [sys.executable, SDK / "tools/build.py", ROOT]
+    run(build + ["--target", "native"], "native.log")   # the Python tests load this binary
     tests()
     if args.action == "test":
         return
-    build = [sys.executable, SDK / "tools/build.py", ROOT]
-    run(build + ["--target", "native"], "native.log")
+    chip_controls()
     run([sys.executable, ROOT / "tools/make_skin.py"])
     screenshot = ROOT / "docs/screenshots/chipcore.png"
     screenshot.parent.mkdir(parents=True, exist_ok=True)

@@ -66,8 +66,9 @@ int main(int argc,char** argv) {
             } else if(block) core->render(ref,refR,128);
             a->processReplacing(a,nullptr,outs,128);
             for(int j=0;j<128;++j) {
-                // KEYGEN (chip 6) is stereo; every other chip is one mono image on both pins.
-                const bool mono=programs[p].values[Chip]!=6;
+                // KEYGEN (chip 6) is stereo; so is any chip through a ping-pong echo.
+                // Every other case is one mono image on both pins.
+                const bool mono=programs[p].values[Chip]!=6 && !(programs[p].values[Echo]>0 && programs[p].values[DPong]>0);
                 if(!std::isfinite(l[j])||!std::isfinite(r[j])||(mono&&r[j]!=l[j])||
                    std::abs(l[j]-ref[j])>1e-5f||std::abs(r[j]-refR[j])>1e-5f) {
                     std::fprintf(stderr,"%s block %d sample %d got %.9g expected %.9g\n",name,block,j,l[j],ref[j]);

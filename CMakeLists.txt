@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ChipCore VERSION 0.2.0 LANGUAGES CXX)
+project(ChipCore VERSION 0.3.0 LANGUAGES CXX)
 
 # Native, host-independent tools. The MPC ABI is built by tools/build_all.py;
 # the desktop framework has its own pinned, isolated build under desktop/.

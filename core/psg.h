@@ -4,11 +4,16 @@
 #pragma once
 #include "../third_party/psg/ay8910.h"
 #include "../third_party/psg/sn76489.h"
+#include "chip_controls.h"
 
 namespace chipcore {
 
+// 0.3.0 AY registers from the CHIP page. All zero = 0.2.0 behaviour.
+struct AySettings { int shape = 0, envMs = 0, noiseMix = 0, buzz = 0; };
+
 class PsgBank {
 public:
+    void configureAy(const AySettings& a) { ays_ = a; }
     void prepare(int profile, double hostRate) {
         profile_ = profile;
         const double rate = hostRate >= 8000. && hostRate <= 768000. ? hostRate : 44100.;
@@ -41,25 +46,37 @@ public:
             ay_.write(2*slot, tone);
             ay_.write(2*slot+1, tone >> 8);
             const bool color = lane == 1;
-            const bool useNoise = lane == 2 || (color && noise != 0);
+            const bool envTone = lane == 0 && ays_.envMs > 0;   // fixed-rate envelope shapes the tone
+            const bool mixNoise = lane == 0 && ays_.noiseMix > 0;
+            const bool useNoise = lane == 2 || (color && noise != 0) || mixNoise;
             const unsigned gates = (lane == 2 ? 1u : 0u) | (!useNoise ? 8u : 0u);
             ay_.write(7, (ay_.reg[7] & ~(9u << slot)) | (gates << slot));
-            if (useNoise && (trigger || lastNoise_[slot] != noise))
-                ay_.write(6, 1 + 2*noise);
-            lastNoise_[slot] = useNoise ? noise : -1;
-            if (color) {
-                // Key-track an envelope ramp at one eighth of the note frequency.
-                const int ep = divisor(2000000. / 32., hz, 65535);
+            const int nval = mixNoise ? bound(ays_.noiseMix, 15) : noise;
+            if (useNoise && (trigger || lastNoise_[slot] != nval))
+                ay_.write(6, 1 + 2*nval);
+            lastNoise_[slot] = useNoise ? nval : -1;
+            if (color || envTone) {
+                // Key-track an envelope ramp at one eighth of the note frequency (BUZZ TUNE scales
+                // it), or run it at a fixed rate (ENV RATE). There is one envelope for all three
+                // channels: a new note restarts it for every channel that uses it.
+                int ep;
+                if (ays_.envMs > 0) {
+                    const int ms = ctl::ayEnvMs[bound(ays_.envMs, 15)];
+                    ep = static_cast<int>(ms * 2000000. / (1000. * 4096.) + .5);
+                    ep = ep < 1 ? 1 : ep > 65535 ? 65535 : ep;
+                } else ep = divisor(2000000. / 32. / ctl::ayBuzz[bound(ays_.buzz, 15)], hz, 65535);
                 if (trigger || lastEnv_[slot] != ep) {
                     ay_.write(11, ep);
                     ay_.write(12, ep >> 8);
                 }
                 lastEnv_[slot] = ep;
                 static constexpr unsigned shapes[4] = {8,10,12,0};
-                if (trigger) ay_.write(13, shapes[shape]); // an actual R13 write always restarts
+                const unsigned r13 = ays_.shape > 0 ? unsigned(ctl::ayShapes[ays_.shape > 8 ? 8 : ays_.shape])
+                                                    : shapes[shape];
+                if (trigger) ay_.write(13, r13); // an actual R13 write always restarts
             } else lastEnv_[slot] = -1;
-            ay_.trim[slot] = color ? psg_detail::Ay8910::dac(level) : 1.f;
-            ay_.write(8+slot, color ? 16 : level);
+            ay_.trim[slot] = (color || envTone) ? psg_detail::Ay8910::dac(level) : 1.f;
+            ay_.write(8+slot, (color || envTone) ? 16 : level);
         } else if (profile_ == 5 && ((slot < 3 && lane == 0) || (slot == 3 && lane != 0))) {
             if (slot < 3) {
                 sn_.setPeriod(slot, divisor(3579545. / 32., hz, 1024));
@@ -127,6 +144,7 @@ private:
         untilTick_ -= left;
         return area * invFrame_;
     }
+    AySettings ays_;
     psg_detail::Ay8910 ay_;
     psg_detail::Sn76489 sn_;
     int profile_ = -1, lastNoise_[3] = {-1,-1,-1}, lastEnv_[3] = {-1,-1,-1};

@@ -13,6 +13,10 @@ enum Index {
     // 0.2.0: the KEYGEN page (Serial..Echo Ticks) and the DIP switch bank.
     Serial, PwmDepth, FilterSweep, SweepTime, Vibrato, VibSpeed, Echo, EchoTicks,
     DVelocity, DMono, DGlide, DBounce, DKeySync, DLed, DWide, DPong,
+    // 0.3.0: eight chip registers whose meaning follows the selected chip (see chip_controls.h),
+    // the FX bus (now on every chip) and the console-style arpeggiator.
+    ChipA, ChipB, ChipC, ChipD, ChipE, ChipF, ChipG, ChipH,
+    EchoFeedback, EchoDamp, Crush, Downsample, Cutoff, Resonance, ArpMode, ArpOrder,
     kParamCount
 };
 struct Parameter {
@@ -23,23 +27,28 @@ struct Parameter {
     const char* unit = "";
 };
 inline constexpr const char* chips[] = {
-    "2A03 NTSC", "2A07 PAL", "Pocket DMG", "Pocket CGB", "3-8910", "76489", "Keygen"
+    "2A03 NTSC", "2A07 PAL", "Pocket DMG", "Pocket CGB", "3-8910", "76489", "Keygen",
+    "2612 FM", "6581", "Beeper", "Block 25" // 0.3.0, appended
 };
+inline constexpr int kChipCount = sizeof(chips)/sizeof(chips[0]);
+static_assert(kChipCount == 11, "update the Chip parameter range (tools/patch_exchange.py needs literals)");
 inline constexpr const char* lanes[] = {"Tone","Color","Noise"};
 inline constexpr const char* stacks[] = {"Single","Dual"};
-inline constexpr const char* clocks[] = {"PAL 50","NTSC 60","Host x24","Fast 100"};
+inline constexpr const char* clocks[] = {"PAL 50","NTSC 60","Host x24","Fast 100","Game 20","Redstone 10"};
+inline constexpr const char* arpModes[] = {"Table","Chord","Chord 2 Oct","Chord 3 Oct"};
+inline constexpr const char* arpOrders[] = {"Up","Down","Up/Down","Played","Random"};
 inline constexpr const char* pins[] = {"Low","Mid","High"};
 inline constexpr const char* onOff[] = {"Off","On"};
 inline constexpr Parameter params[kParamCount] = {
     {"vol","Volume",0,100,75,0,nullptr,"%"},
-    {"chip","Chip",0,6,0,7,chips}, {"lane","Lane",0,2,0,3,lanes},
+    {"chip","Chip",0,10,0,11,chips}, {"lane","Lane",0,2,0,3,lanes},
     {"shape","Shape",0,3,1,4}, {"stack","Stack",0,1,0,2,stacks},
     {"level","Level",0,15,13,16}, {"noise","Noise Rate",0,15,5,16},
     {"decay","Decay",0,8,0,9},
     {"s1","Step 1",-24,24,0,49,nullptr,"st"}, {"s2","Step 2",-24,24,3,49,nullptr,"st"},
     {"s3","Step 3",-24,24,7,49,nullptr,"st"}, {"s4","Step 4",-24,24,12,49,nullptr,"st"},
     {"length","Length",1,4,4,4}, {"ticks","Ticks",1,24,3,24},
-    {"clock","Clock",0,3,0,4,clocks}, {"run","Run",0,1,0,2,onOff},
+    {"clock","Clock",0,5,0,6,clocks}, {"run","Run",0,1,0,2,onOff},
     {"b_clock","Clock Lift",0,100,0,0,nullptr,"%"},
     {"b_data","Data Line",0,100,0,0,nullptr,"%"},
     {"b_row","Row Short",0,100,0,0,nullptr,"%"},
@@ -60,7 +69,19 @@ inline constexpr Parameter params[kParamCount] = {
     {"d_vel","Velocity",0,1,0,2,onOff}, {"d_mono","Mono",0,1,0,2,onOff},
     {"d_glide","Glide",0,1,0,2,onOff}, {"d_bounce","Bounce",0,1,0,2,onOff},
     {"d_sync","Key Sync",0,1,1,2,onOff}, {"d_led","LED Filter",0,1,0,2,onOff},
-    {"d_wide","Wide",0,1,1,2,onOff}, {"d_pong","Echo Pong",0,1,1,2,onOff}
+    {"d_wide","Wide",0,1,1,2,onOff}, {"d_pong","Echo Pong",0,1,1,2,onOff},
+    // 0.3.0. Chip A..H are 4-bit registers (0..15); 0 always means "as 0.2.0" / the patch value.
+    {"c_a","Chip A",0,15,0,16}, {"c_b","Chip B",0,15,0,16}, {"c_c","Chip C",0,15,0,16},
+    {"c_d","Chip D",0,15,0,16}, {"c_e","Chip E",0,15,0,16}, {"c_f","Chip F",0,15,0,16},
+    {"c_g","Chip G",0,15,0,16}, {"c_h","Chip H",0,15,0,16},
+    {"echo_fb","Echo Fdbk",0,100,0,0,nullptr,"%"},     // 0 = auto (0.2.0: follows Echo)
+    {"echo_dmp","Echo Damp",0,100,0,0,nullptr,"%"},    // low-pass inside the echo loop
+    {"crush","Crush",0,15,0,16},                       // 0 off, else DAC bits 16 - n
+    {"dsamp","Downsample",0,15,0,16},                  // 0 off, else hold n + 1 samples
+    {"cutoff","Cutoff",0,100,100,0,nullptr,"%"},       // bus low-pass, 100 = open
+    {"reso","Resonance",0,100,0,0,nullptr,"%"},
+    {"arp_mode","Arp Mode",0,3,0,4,arpModes},          // Table = 0.2.0 step table
+    {"arp_ord","Arp Order",0,4,0,5,arpOrders}
 };
 
 struct Program { const char* name; std::array<float,kParamCount> values{}; };
@@ -105,7 +126,34 @@ inline constexpr Program programs[] = {
     patch("Bouncing Pocket", {{Chip,2},{Shape,1},{Run,1},{Length,4},{Step2,7},{Step3,12},{Step4,19},{Ticks,2},{DBounce,1},{Vibrato,2}}),
     patch("Bent: Cracked NFO", {{Chip,6},{Shape,1},{Run,1},{Step2,5},{Step3,12},{Ticks,2},{Serial,140},{Echo,30},
                                 {DataLine,70},{RowShort,30},{Pins,1},{Bend,1}}),
-    patch("Bent: Bad Checksum", {{Chip,6},{Lane,1},{Shape,2},{PwmDepth,70},{ClockLift,22},{GateTear,25},{BusBleed,35},{Echo,40},{Bend,1}})
+    patch("Bent: Bad Checksum", {{Chip,6},{Lane,1},{Shape,2},{PwmDepth,70},{ClockLift,22},{GateTear,25},{BusBleed,35},{Echo,40},{Bend,1}}),
+    // 0.3.0: new chips, CHIP page registers, chord arpeggios and the FX bus. Appended.
+    patch("Blast Bass", {{Chip,7},{Shape,0},{Level,15},{DMono,1},{DGlide,1}}),
+    patch("Zone Lead", {{Chip,7},{Shape,1},{Vibrato,3},{VibSpeed,6},{Echo,25},{EchoTicks,3},{EchoDamp,40}}),
+    patch("Tine Piano", {{Chip,7},{Shape,2},{ChipG,6}}),
+    patch("Spin Brass", {{Chip,7},{Shape,3},{ChipH,4}}),
+    patch("Channel 3 Bells", {{Chip,7},{Lane,1},{Shape,2},{ChipG,4},{Echo,30},{EchoTicks,4},{EchoDamp,50}}),
+    patch("DAC Kick", {{Chip,7},{Lane,2},{Shape,0},{Level,15}}),
+    patch("DAC Snare", {{Chip,7},{Lane,2},{Shape,1},{Level,14}}),
+    patch("Breadbin Bass", {{Chip,8},{Shape,2},{ChipA,4},{ChipB,6},{ChipC,6},{ChipD,9},{DMono,1},{DGlide,1}}),
+    patch("Ninety Lead", {{Chip,8},{Shape,1},{ChipC,11},{ChipD,6},{ChipF,6},{ChipG,4},{Vibrato,3},{VibSpeed,5}}),
+    patch("Chord Machine", {{Chip,8},{Shape,2},{ChipB,8},{Run,1},{ArpMode,1},{Ticks,1},{Clock,0}}),
+    patch("Combo Organ", {{Chip,8},{Lane,1},{Shape,0},{ChipH,3}}),
+    patch("Home Kit Kick", {{Chip,8},{Lane,2},{Shape,0}}),
+    patch("Home Kit Snare", {{Chip,8},{Lane,2},{Shape,1},{ChipH,4}}),
+    patch("Speaker Chords", {{Chip,9},{Shape,0}}),
+    patch("Pin Pulse Poly", {{Chip,9},{Lane,1},{ChipB,3},{ChipD,4}}),
+    patch("Speaker Ticks", {{Chip,9},{Lane,2},{Shape,1}}),
+    patch("Block Harp", {{Chip,10},{Shape,0},{Echo,20},{EchoTicks,2},{EchoDamp,60}}),
+    patch("Block Bells", {{Chip,10},{Shape,2}}),
+    patch("Redstone Loop", {{Chip,10},{Lane,1},{Shape,2},{Run,1},{Clock,5},{Ticks,2},{Step2,7},{Step3,12},{Step4,4}}),
+    patch("Block Kit", {{Chip,10},{Lane,2},{Shape,0}}),
+    patch("Laser Sweep", {{Chip,0},{ChipC,3},{ChipD,2},{ChipE,9}}),
+    patch("Duty Wah Lead", {{Chip,0},{ChipA,4},{Vibrato,2},{VibSpeed,6}}),
+    patch("Cart Chords", {{Chip,0},{Shape,1},{Run,1},{ArpMode,1},{Ticks,1},{Clock,1},{ChipB,3}}),
+    patch("Buzzer Bass", {{Chip,4},{Lane,1},{Shape,0},{ChipD,2},{DMono,1}}),
+    patch("Pocket Swell", {{Chip,2},{Shape,2},{ChipB,11}}),
+    patch("Crushed Cart", {{Chip,0},{Shape,2},{Crush,10},{Downsample,3},{Cutoff,55},{Resonance,40},{Echo,30},{EchoFeedback,55}})
 };
 inline constexpr int kProgramCount = sizeof(programs)/sizeof(programs[0]);
 } // namespace chipcore

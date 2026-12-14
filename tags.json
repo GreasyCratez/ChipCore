@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "chipcore",
+  "kind": "instrument",
+  "style": "macro-hybrid",
+  "family": "Synth",
+  "tags": [
+    "chiptune",
+    "tracker",
+    "lo-fi",
+    "circuit-bent"
+  ],
+  "clap": [
+    "instrument",
+    "synthesizer",
+    "stereo"
+  ],
+  "vst3": "Instrument|Synth"
+}

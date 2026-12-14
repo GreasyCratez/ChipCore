@@ -27,7 +27,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
 namespace chipcore {
 
@@ -39,6 +38,11 @@ struct KeygenSettings {
     bool keySync = true;    // restart sweeps on every note
     float corrupt = 0.f;    // BENT Data Line hits wave RAM (0 when Bend is off)
     int pins = 0;           // BENT Pins: which data bit the bad line flips
+    // 0.3.0 CHIP page registers (0 = 0.2.0 behaviour)
+    int unison = 0;         // COLOR lane detune: 7 + 3n cents
+    int bits = 0;           // table resolution: 8 - n/2 bits
+    int listSpeed = 0;      // performance list: n + 1 ticks per entry
+    int drumTune = 0;       // NOISE lane pitch, 1..8 up, 9..15 down (n - 16)
 };
 
 namespace keygen_detail {
@@ -55,7 +59,7 @@ private:
         bool on = false, noiseTick = false;
         int lane = 0, shape = 0, level = 0, noise = 0, vol = 0;
         int len = 64, shift = 26;
-        int t = 0, listT = 0;          // sweep clock (free or synced) / performance-list clock
+        int t = 0, listT = 0, listDiv = 0; // sweep clock (free or synced) / performance-list clock
         double hz = 0;
         uint32_t phase = 0, inc = 0, phase2 = 0, inc2 = 0;
         int8_t table[keygen_detail::kMaxLen] = {};
@@ -71,6 +75,7 @@ private:
     double rate_ = 44100;
     float sine_[256] = {};
     float semi_[49] = {};               // 2^(k/12), k = -24..24
+    double unison_[16] = {};            // detune ratios for UNISON
     uint32_t rng_ = 0x2545F491u;        // BENT wave-RAM corruption only
 
     static int clampi(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
@@ -132,7 +137,7 @@ private:
         if (inc > 2147483647.0) inc = 2147483647.0;
         if (!(inc > 0)) inc = 0;
         v.inc = uint32_t(inc);
-        v.inc2 = uint32_t(inc * 1.0041);           // +7 cents: the Unison partner
+        v.inc2 = uint32_t(inc * unison_[s_.unison < 0 ? 0 : s_.unison > 15 ? 15 : s_.unison]); // Unison partner
     }
 
     void buildTable(Voice& v) {
@@ -175,6 +180,10 @@ private:
         for (int j = 0; j < n; ++j) {
             int q = int(std::lround(buf[j] * 127.f));
             v.table[j] = int8_t(clampi(q, -128, 127));
+        }
+        if (s_.bits > 0) {                                  // WAVE BITS: coarser table steps
+            const int drop = clampi(s_.bits / 2, 0, 7);
+            for (int j = 0; j < n; ++j) v.table[j] = int8_t((v.table[j] >> drop) * (1 << drop));
         }
         if (s_.corrupt > 0.f) {                             // BENT: a bad data line in wave RAM
             const int hits = 1 + int(s_.corrupt * .08f);
@@ -228,6 +237,8 @@ public:
         rate_ = hostRate >= 8000. && hostRate <= 768000. ? hostRate : 44100.;
         for (int i = 0; i < 256; ++i) sine_[i] = float(std::sin(6.283185307179586 * i / 256.));
         for (int k = -24; k <= 24; ++k) semi_[k + 24] = float(std::exp2(k / 12.));
+        unison_[0] = 1.0041;                                // 0.2.0: +7 cents
+        for (int k = 1; k < 16; ++k) unison_[k] = std::exp2((7. + 3. * k) / 1200.);
         reset();
     }
     void reset() {
@@ -248,12 +259,13 @@ public:
         v.level = clampi(level, 0, 15); v.vol = (v.level * 64 + 7) / 15;
         v.hz = hz > 0 && std::isfinite(hz) ? hz : 0;
         if (trigger) {
-            v.on = true; v.listT = 0;
+            v.on = true; v.listT = 0; v.listDiv = 0;
             if (s_.keySync) v.t = 0;
             v.phase = v.phase2 = 0;
         }
         if (lane == 2) {
-            const double inc = v.hz / rate_ * 4294967296.0;
+            const int tune = s_.drumTune <= 8 ? s_.drumTune : s_.drumTune - 16;
+            const double inc = v.hz * semi_[clampi(tune, -24, 24) + 24] / rate_ * 4294967296.0;
             v.inc = uint32_t(inc > 4294967295.0 ? 4294967295.0 : inc);
             if (trigger) triggerDrum(v);
             return;
@@ -266,7 +278,8 @@ public:
         if (slot < 0 || slot > 3) return;
         Voice& v = v_[slot];
         if (!v.on || v.lane == 2) return;
-        ++v.t; ++v.listT;
+        ++v.t;
+        if (++v.listDiv > s_.listSpeed) { v.listDiv = 0; ++v.listT; }
         if (v.t > 1 << 24) v.t = 0;
         if (v.listT > 1 << 20) v.listT = loopFrom_ >= 0 ? loopFrom_ : listLen_;
         setPitch(v);
@@ -312,58 +325,4 @@ public:
     int8_t tableAt(int slot, int j) const { return v_[slot & 3].table[j & 63]; }
 };
 
-// The bus after the channels: tick-locked echo and the optional LED low-pass.
-class KeygenBus {
-    std::vector<float> l_, r_;
-    uint32_t mask_ = 0, pos_ = 0;
-    bool used_ = true;
-    double rate_ = 44100;
-    float b0_ = 0, b1_ = 0, b2_ = 0, a1_ = 0, a2_ = 0;
-    float zl_[2] = {}, zr_[2] = {};
-    float biquad(float x, float* z) {
-        const float y = b0_ * x + z[0];
-        z[0] = b1_ * x - a1_ * y + z[1];
-        z[1] = b2_ * x - a2_ * y;
-        return y;
-    }
-public:
-    void prepare(double rate) {
-        rate_ = rate >= 8000. && rate <= 768000. ? rate : 44100.;
-        uint32_t n = 1;
-        while (n < uint32_t(rate_ * 1.5)) n <<= 1;        // >= 1.5 s of echo
-        l_.assign(n, 0.f); r_.assign(n, 0.f); mask_ = n - 1;
-        // 2-pole Butterworth low-pass at 3.3 kHz (the classic "LED" filter corner).
-        const double w = 2 * 3.141592653589793 * 3300. / rate_, c = std::cos(w), s = std::sin(w);
-        const double q = .70710678, alpha = s / (2 * q), a0 = 1 + alpha;
-        b0_ = float((1 - c) / 2 / a0); b1_ = float((1 - c) / a0); b2_ = b0_;
-        a1_ = float(-2 * c / a0); a2_ = float((1 - alpha) / a0);
-        reset();
-    }
-    void reset() {
-        // Only touch the buffer if an echo ever ran (reset can come from the audio thread).
-        if (used_) { std::fill(l_.begin(), l_.end(), 0.f); std::fill(r_.begin(), r_.end(), 0.f); }
-        used_ = false;
-        pos_ = 0; zl_[0] = zl_[1] = zr_[0] = zr_[1] = 0;
-    }
-    // echo 0..1, delaySamples > 0, pong swaps the repeats between sides.
-    void process(float& l, float& r, float echo, double delaySamples, bool pong, bool led) {
-        if (echo > 0.f && mask_) {
-            used_ = true;
-            uint32_t d = uint32_t(delaySamples < 1 ? 1 : delaySamples);
-            if (d > mask_) d = mask_;
-            const float el = l_[(pos_ - d) & mask_], er = r_[(pos_ - d) & mask_];
-            const float fb = .72f * echo;
-            if (pong) { l_[pos_] = .5f * (l + r) + fb * er; r_[pos_] = fb * el; }
-            else { l_[pos_] = l + fb * el; r_[pos_] = r + fb * er; }
-            pos_ = (pos_ + 1) & mask_;
-            const float wet = .55f * echo;
-            l += wet * el; r += wet * er;
-        } else if (mask_) {
-            l_[pos_] = r_[pos_] = 0.f; pos_ = (pos_ + 1) & mask_;
-        }
-        if (led) { l = biquad(l, zl_); r = biquad(r, zr_); }
-        l = l > 1.f ? 1.f : l < -1.f ? -1.f : l;
-        r = r > 1.f ? 1.f : r < -1.f ? -1.f : r;
-    }
-};
 } // namespace chipcore

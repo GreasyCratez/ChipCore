@@ -6,14 +6,15 @@
 #endif
 #include "../core/instrument.h"
 #include "mpc_plugin.h"
+#include "gc_preset_report.h"   // the MPC's knobs follow a preset pick
 
-class ChipCore final : public mpc::Plugin {
+class ChipCore : public mpc::Plugin {
     chipcore::Instrument engine;
     static mpc::PluginInfo identity() {
         mpc::PluginInfo i;
         i.name="ChipCore"; i.vendor="GreasyCratez";
         i.uniqueId=MPC_FOURCC('G', 'x', 'b', 'f');
-        i.version=200; i.isInstrument=true; i.numInputs=0; i.numOutputs=2;
+        i.version=3020; i.isInstrument=true; i.numInputs=0; i.numOutputs=2;
         return i;
     }
     void controls() {
@@ -32,6 +33,15 @@ public:
         }
         for(const auto& program:chipcore::programs)
             addProgram(program.name,{program.values.begin(),program.values.end()});
+    }
+    // Chip A..H read differently per chip: "SWEEP UP 3", "ALG 4", "FADE 2"...
+    bool formatValue(int index,float plain,std::string& out) override {
+        if(index<chipcore::ChipA || index>chipcore::ChipH) return false;
+        char text[32];
+        const int chip=static_cast<int>(get(chipcore::Chip)+.5f);
+        chipcore::macroText(chip,index-chipcore::ChipA,static_cast<int>(plain+.5f),text,sizeof text);
+        out=text;
+        return true;
     }
     void prepare(double rate,int) override { controls(); engine.prepare(rate); }
     void reset() override { controls(); engine.reset(); }
@@ -55,4 +65,4 @@ public:
         renderTo(c.numFrames);
     }
 };
-MPC_PLUGIN_ENTRY(ChipCore)
+GC_PLUGIN_ENTRY(ChipCore)

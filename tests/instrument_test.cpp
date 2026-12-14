@@ -30,9 +30,9 @@ float range(const std::vector<float>& x) {
     auto mm=std::minmax_element(x.begin(),x.end());return *mm.second-*mm.first;
 }
 void limits() {
-    for(int p=0;p<7;++p) for(int lane=0;lane<3;++lane) for(int dual=0;dual<2;++dual) {
-        int per=p==6?4:p<4?(lane==0?2:1):p==4||lane==0?3:1;
-        const bool mono=p<6, oneShot=p==6&&lane==2;
+    for(int p=0;p<kChipCount;++p) for(int lane=0;lane<3;++lane) for(int dual=0;dual<2;++dual) {
+        int per=p==8?3:p>=6?4:p<4?(lane==0?2:1):p==4||lane==0?3:1;
+        const bool mono=p!=6, oneShot=(p>=6&&p!=7&&lane==2), tail=p>=7;
         auto i=make(p,lane); i->setParam(Stack,float(dual));
         for(int k=0;k<12;++k) i->noteOn(50+k,120);
         check(i->activeVoices()==per*(dual+1),"physical lane cap, including explicit chip stacking");
@@ -43,19 +43,20 @@ void limits() {
         for(int k=1;k<12;++k) i->noteOff(50+k);
         check(i->activeVoices()==per*(dual+1),"pedal retains released voices");
         i->sustain(false); check(i->activeVoices()==0,"pedal up releases voices");
-        if(!oneShot) check(range(render(*i,256,128,mono))==0,"no post-gate noise");
+        if(!oneShot && !tail) check(range(render(*i,256,128,mono))==0,"no post-gate noise");
+        if(tail) { render(*i,44100*3,512,mono); check(range(render(*i,256,128,mono))<1e-3f,"releases end"); }
         i->noteOn(64,100);i->noteOn(64,100);i->noteOff(64);
         check(i->activeVoices()==1,"overlapping identical note is not ended early");
         i->noteOn(64,0);check(i->activeVoices()==0,"zero-velocity off balances key count");
     }
 }
 void bypass() {
-    for(int profile=0;profile<7;++profile) {
+    for(int profile=0;profile<kChipCount;++profile) {
         auto clean=make(profile), mod=make(profile);
         clean->setParam(Run,1);mod->setParam(Run,1);
         for(int j=ClockLift;j<=Pins;++j) mod->setParam(j,params[j].max);
         clean->noteOn(60,121);mod->noteOn(60,121);
-        auto a=render(*clean,22050,32,profile<6), b=render(*mod,22050,193,profile<6);
+        auto a=render(*clean,22050,32,profile!=6), b=render(*mod,22050,193,profile!=6);
         check(std::memcmp(a.data(),b.data(),a.size()*sizeof(float))==0,
               "all bend controls defeated and block partition bit-identical");
     }
@@ -93,7 +94,7 @@ void library() {
             const float v=program.values[j];check(v>=params[j].min&&v<=params[j].max,"program in range");
             i->setParam(j,v);
         }
-        const bool mono=program.values[Chip]!=6;
+        const bool mono=program.values[Chip]!=6 && !(program.values[Echo]>0 && program.values[DPong]>0);
         i->noteOn(57,110);
         auto a=render(*i,16000,129,mono);
         check(range(a)>.0005f,program.name);
@@ -127,7 +128,8 @@ void keygen() {
     for(int profile=0;profile<6;++profile) {
         auto a=make(profile), b=make(profile);
         for(auto* i:{a.get(),b.get()}) {i->setParam(Run,1);i->setParam(Length,3);}
-        const Index only[]={Serial,PwmDepth,FilterSweep,SweepTime,Echo,EchoTicks,DKeySync,DLed,DWide,DPong};
+        // (0.3.0: Echo and LED Filter moved to the FX bus of every chip.)
+        const Index only[]={Serial,PwmDepth,FilterSweep,SweepTime,EchoTicks,DKeySync,DWide,DPong};
         for(Index j:only) b->setParam(j,params[j].max==1?1-params[j].def:params[j].max*.7f);
         a->noteOn(62,100);b->noteOn(62,100);
         check(render(*a,20000,64)==render(*b,20000,111),"keygen controls leave other chips bit-identical");
@@ -202,7 +204,75 @@ void driver() {
         check(range(render(*b,8000))<range(render(*a,8000)),"Velocity DIP softens a soft hit");
     }
 }
+void v030() {
+    // 1. Chord arpeggio: held notes share ONE channel and take turns; key-up ends it.
+    {
+        auto i=make(0); i->setParam(Run,1); i->setParam(ArpMode,1); i->setParam(Ticks,1);
+        i->noteOn(60,100); i->noteOn(64,100); i->noteOn(67,100);
+        check(i->activeVoices()==1,"chord arp plays on one channel");
+        auto a=render(*i,8000);
+        auto j=make(0); j->noteOn(60,100);
+        check(a!=render(*j,8000),"chord arp moves between the held notes");
+        i->noteOff(64); check(i->activeVoices()==1,"chord continues with the notes still held");
+        i->noteOff(60); i->noteOff(67); check(i->activeVoices()==0,"last key ends the chord");
+        i->sustain(true); i->noteOn(48,100); i->noteOff(48); check(i->activeVoices()==1,"pedal holds the chord");
+        i->sustain(false); check(i->activeVoices()==0,"pedal up ends it");
+    }
+    for(int order=0;order<5;++order) {         // every order runs and differs from plain Up (except Played)
+        auto a=make(2), b=make(2);
+        for(auto* i:{a.get(),b.get()}) {i->setParam(Run,1);i->setParam(ArpMode,2);i->setParam(Ticks,1);}
+        b->setParam(ArpOrder,float(order));
+        for(auto* i:{a.get(),b.get()}) {i->noteOn(64,100);i->noteOn(60,100);i->noteOn(67,100);}
+        auto x=render(*a,12000), y=render(*b,12000);
+        check(range(y)>.001f,"arp order sounds");
+        if(order==1||order==2||order==4) check(x!=y,"arp order changes the sequence");
+    }
+    // 2. New chips are in tune where the waveform allows a zero-crossing count.
+    for(int note:{57,69,81}) {
+        auto s=make(8); s->setParam(Shape,0); s->noteOn(note,127);   // 6581 triangle
+        auto b=make(9); b->setParam(Shape,0); b->noteOn(note,127);   // beeper square
+        const double want=440.*std::exp2((note-69)/12.);
+        check(std::abs(pitchOf(render(*s,44100,128),44100,2000)/want-1.)<.006,"6581 in tune");
+        check(std::abs(pitchOf(render(*b,44100,128),44100,2000)/want-1.)<.006,"Beeper in tune");
+    }
+    // 3. Every wired CHIP register on every chip changes the sound on some lane, and reads as text.
+    for(int chip=0;chip<kChipCount;++chip) for(int slot=0;slot<8;++slot) {
+        const int fam=familyOf(chip);
+        char text[32];
+        if(!macroLabels[fam][slot].name) { check(!macroText(chip,slot,9,text,32),"unwired register"); continue; }
+        check(macroText(chip,slot,9,text,32) && text[0],"register value text");
+        bool heard=false;
+        for(int lane=0;lane<3 && !heard;++lane) {
+            auto a=make(chip,lane), b=make(chip,lane);
+            for(auto* i:{a.get(),b.get()}) {
+                if(fam==FamSid && slot==3) i->setParam(ChipC,6);          // resonance needs the filter
+                if(fam==FamSid && slot==5) i->setParam(ChipG,8);          // decay needs a sustain below full
+                if((fam==FamNes||fam==FamPocket) && slot==3) i->setParam(ChipC,11); // rate needs a sweep (down: no overflow)
+                if(fam==FamAy && slot==3) i->setParam(Lane,1);
+                if(fam==FamKeygen) i->setParam(Serial,23);
+            }
+            b->setParam(ChipA+slot,9);
+            for(auto* i:{a.get(),b.get()}) {i->noteOn(45,110);i->noteOn(64,110);i->noteOn(81,110);}
+            auto x=render(*a,24000,128,chip!=6), y=render(*b,24000,128,chip!=6);
+            for(auto* i:{a.get(),b.get()}) {i->noteOff(45);i->noteOff(64);i->noteOff(81);}
+            heard=x!=y || render(*a,22050,128,chip!=6)!=render(*b,22050,128,chip!=6);
+        }
+        if(!heard) std::fprintf(stderr,"silent register: chip %d slot %d (%s)\n",chip,slot,macroLabels[fam][slot].name);
+        check(heard,"CHIP register audible");
+    }
+    // 4. The FX bus works on a console chip, and its echo rings after key-up.
+    {
+        auto i=make(0); i->setParam(Echo,60); i->setParam(DPong,0);
+        i->noteOn(60,127); render(*i,4410); i->noteOff(60);
+        check(range(render(*i,8820))>.01f,"echo tail on 2A03");
+        for(Index j:{Crush,Downsample,Cutoff}) {
+            auto a=make(0), b=make(0); b->setParam(j,j==Cutoff?30.f:10.f);
+            a->noteOn(60,127); b->noteOn(60,127);
+            check(render(*a,8000)!=render(*b,8000),params[j].name);
+        }
+    }
+}
 int main() {
-    limits();bypass();macroTiming();library();keygen();driver();
-    std::printf("PASS: %d instrument assertions (all 7 profiles)\n",checks);
+    limits();bypass();macroTiming();library();keygen();driver();v030();
+    std::printf("PASS: %d instrument assertions (all %d chips)\n",checks,kChipCount);
 }

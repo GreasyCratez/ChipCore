@@ -1,6 +1,8 @@
 # ChipCore (CHIP//CORE)
 
-ChipCore is a chiptune instrument for standalone MPCs. It plays seven register-driven sound-chip models through one tracker-style driver.
+ChipCore is a chiptune instrument for standalone MPCs. It plays eleven sound-chip models through one tracker-style driver.
+
+**In plain words:** pick a chip on MAIN (a games console, a home computer, a 1-bit speaker...). Your keys play that chip's real channels, with its limits: few notes at once, its own waveforms, its own way of making chords and drums. The CHIP page then shows that chip's own registers (the settings the chip really had), and they change when you change the chip. ARP makes chords the way old games did, by switching notes on one channel very fast. FX adds grit, a filter and an echo after any chip.
 
 ![ChipCore MAIN page](docs/screenshots/chipcore.png)
 
@@ -11,8 +13,12 @@ The chips:
 - **3-8910**: AY-3-8910-style three-channel PSG with its shared noise and envelope.
 - **76489**: SN76489-style three-channel PSG with its noise channel.
 - **KEYGEN**: an original four-channel tracker synth in the style of 1990s keygen music.
+- **2612 FM**: YM2612-style 4-operator FM of 16-bit consoles, with the 9-bit DAC, channel-3 metal tones and DAC drums.
+- **6581**: a three-voice home-computer synth in the style of the 6581: combined waveforms, ring mod, ADSR and one resonant filter.
+- **Beeper**: a 1-bit speaker. Chords are notes taking turns; drums are clicks.
+- **Block 25**: the note-block sound of a block-building game: plucked FM tones in a 25-key range, started on a 20 Hz game tick.
 
-Each key takes one real channel of the chip. A 50 Hz replay (or another clock) writes the chip registers. A 4-step tracker table, vibrato, glide, mono, DIP switches and a circuit-bent page work on every chip. There are 30 programs. ChipCore uses no ROMs, samples or game music.
+Each key takes one real channel of the chip. A 50 Hz replay (or another clock) writes the chip registers. A 4-step tracker table, a chord arpeggiator, vibrato, glide, mono, an effects bus, DIP switches and a circuit-bent page work on every chip. There are 56 programs. ChipCore uses no ROMs, samples or game music.
 
 Not affiliated with or endorsed by the makers of the original hardware.
 
@@ -38,24 +44,27 @@ One folder works on all models (32-bit and 64-bit). To remove ChipCore, delete t
 
 ## Pages and Q-Links
 
-ChipCore has five pages. Each page has two Q-Link banks of four controls. The banks are rows (`RowTopDown`): bank 1 is the top row and bank 2 is the bottom row, left to right. The full description of each control is in the [manual](docs/MANUAL.md).
+ChipCore has six pages. The Q-Link banks are rows (`RowTopDown`): bank 1 is the top row, bank 2 the next row, left to right. ARP and CHIP have a third bank. The full description of each control is in the [manual](docs/MANUAL.md).
 
-| Page | Bank 1 (top row) | Bank 2 (bottom row) |
-|---|---|---|
-| MAIN | Volume, Level, Shape, Decay | Noise Rate, Chip, Lane, Stack |
-| TRACKER | Step 1, Step 2, Step 3, Step 4 | Length, Ticks, Clock, Run |
-| KEYGEN | Serial, PWM Depth, Filter Sweep, Sweep Time | Vibrato, Vib Speed, Echo, Echo Ticks |
-| DIPS | Velocity, Mono, Glide, Bounce (DSW1) | Key Sync, LED Filter, Wide, Echo Pong (DSW2) |
-| BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend |
+| Page | Bank 1 | Bank 2 | Bank 3 |
+|---|---|---|---|
+| MAIN | Volume, Level, Shape, Decay | Noise Rate, Chip, Lane, Stack | |
+| ARP | Step 1, Step 2, Step 3, Step 4 | Length, Ticks, Clock, Run | Arp Mode, Arp Order, Vibrato, Vib Speed |
+| CHIP | Chip A, Chip B, Chip C, Chip D | Chip E, Chip F, Chip G, Chip H | Serial, PWM Depth, Filter Sweep, Sweep Time (KEYGEN) |
+| FX | Echo, Echo Ticks, Echo Fdbk, Echo Damp | Crush, Downsample, Cutoff, Resonance | |
+| DIPS | Velocity, Mono, Glide, Bounce (DSW1) | Key Sync, LED Filter, Wide, Echo Pong (DSW2) | |
+| BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend | |
 
 On MAIN, you can also touch a line of the chip menu to select the chip.
+
+**CHIP follows the chip.** Chip A to Chip H are eight register slots. Their names, values and screens change with the selected chip (for example DUTY SEQ, HW ENVELOPE and SWEEP on the 2A03; ALGORITHM, FEEDBACK and the envelope rates on the 2612 FM; the ADSR and the filter on the 6581). A slot that a chip does not have shows NO REGISTER and does nothing. On KEYGEN, the top row of the screen shows Serial, PWM Depth, Filter Sweep and Sweep Time, which are on Q-Link bank 3. Each chip keeps the same eight values: they are not saved per chip.
 
 Program Mode Q-Links 1 to 16: Volume, Chip, Lane, Shape, Stack, Level, Noise Rate, Decay, Step 1, Step 2, Step 3, Step 4, Length, Ticks, Clock, Run.
 
 | | | |
 |---|---|---|
-| ![MAIN](docs/skin-preview/ChipCore%20-%20MAIN.png) | ![TRACKER](docs/skin-preview/ChipCore%20-%20TRACKER.png) | ![KEYGEN](docs/skin-preview/ChipCore%20-%20KEYGEN.png) |
-| ![DIPS](docs/skin-preview/ChipCore%20-%20DIPS.png) | ![BENT](docs/skin-preview/ChipCore%20-%20BENT.png) | |
+| ![MAIN](docs/skin-preview/ChipCore%20-%20MAIN.png) | ![ARP](docs/skin-preview/ChipCore%20-%20ARP.png) | ![CHIP](docs/skin-preview/ChipCore%20-%20CHIP.png) |
+| ![FX](docs/skin-preview/ChipCore%20-%20FX.png) | ![DIPS](docs/skin-preview/ChipCore%20-%20DIPS.png) | ![BENT](docs/skin-preview/ChipCore%20-%20BENT.png) |
 
 ## Tested on
 
@@ -64,6 +73,7 @@ From [tested.json](tested.json):
 | Version | Device | MPC OS | Date |
 |---|---|---|---|
 | 0.2.0 | MPC Key 61 | 3.10.1.12 | 2026-12-05 |
+| 0.3.0 | MPC Key 61 | 3.10.1.12 | 2026-12-06 |
 
 The 64-bit library was tested on a computer only (SDK validator and host simulator). CPU use on the MPC was not measured.
 
@@ -88,5 +98,7 @@ MIT, Copyright (c) 2026 GreasyCratez ([LICENSE](LICENSE)). Some chip units adapt
 
 ## Changes
 
+- **0.3.2** (2026-12-12): picking a preset in the MPC's PRESET menu now moves the knobs on the screen to the preset's values. Before, the sound changed but the knobs kept showing the old settings. Sound and parameters unchanged.
+- **0.3.0** (2026-12-05): Four new chips: 2612 FM, 6581, Beeper and Block 25. The KEYGEN page is now the CHIP page: eight register slots (Chip A to H) that change with the chip. Chord arpeggiator (Arp Mode, Arp Order) that plays held notes in turn on one channel, as chips did. New FX page: echo feedback and damping, bit crush, downsample, resonant low-pass. Echo and LED Filter now work on every chip, not only KEYGEN. Clock adds Game 20 and Redstone 10. 16 parameters (40 to 55) and 26 programs (31 to 56) added at the end.
 - **0.2.0** (2026-12-05): New KEYGEN chip. Vibrato, glide, mono, bounce and velocity for every chip. New DIPS page. New console and keygen skin on five pages. 16 parameters (24 to 39) and 13 programs (17 to 29) added at the end.
 - **0.1.0**: Six register-driven chips, tracker table, BENT page, 24 parameters, 17 programs. Not released.

@@ -40,7 +40,7 @@
       ]
     },
     {
-      "name": "TRACKER",
+      "name": "ARP",
       "controls": [
         {
           "param": "Step 1",
@@ -72,17 +72,75 @@
         },
         {
           "param": "Clock",
-          "widget": "switch"
+          "widget": "knob",
+          "overlay": "menu"
         },
         {
           "param": "Run",
           "widget": "switch"
+        },
+        {
+          "param": "Arp Mode",
+          "widget": "switch"
+        },
+        {
+          "param": "Arp Order",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Vibrato",
+          "widget": "knob"
+        },
+        {
+          "param": "Vib Speed",
+          "widget": "knob"
         }
       ]
     },
     {
-      "name": "KEYGEN",
+      "name": "CHIP",
       "controls": [
+        {
+          "param": "Chip A",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip B",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip C",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip D",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip E",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip F",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip G",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Chip H",
+          "widget": "knob",
+          "overlay": "menu"
+        },
         {
           "param": "Serial",
           "widget": "knob"
@@ -98,21 +156,42 @@
         {
           "param": "Sweep Time",
           "widget": "knob"
-        },
-        {
-          "param": "Vibrato",
-          "widget": "knob"
-        },
-        {
-          "param": "Vib Speed",
-          "widget": "knob"
-        },
+        }
+      ]
+    },
+    {
+      "name": "FX",
+      "controls": [
         {
           "param": "Echo",
           "widget": "knob"
         },
         {
           "param": "Echo Ticks",
+          "widget": "knob"
+        },
+        {
+          "param": "Echo Fdbk",
+          "widget": "knob"
+        },
+        {
+          "param": "Echo Damp",
+          "widget": "knob"
+        },
+        {
+          "param": "Crush",
+          "widget": "knob"
+        },
+        {
+          "param": "Downsample",
+          "widget": "knob"
+        },
+        {
+          "param": "Cutoff",
+          "widget": "knob"
+        },
+        {
+          "param": "Resonance",
           "widget": "knob"
         }
       ]
