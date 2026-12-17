@@ -45,23 +45,32 @@ IDS = ("vol chip lane shape stack level noise decay s1 s2 s3 s4 length ticks clo
        "b_clock b_data b_row b_tick b_gate b_bleed b_pins b_on "
        "k_serial k_pwm k_flt k_time vib vib_spd echo echo_t "
        "d_vel d_mono d_glide d_bounce d_sync d_led d_wide d_pong "
-       "c_a c_b c_c c_d c_e c_f c_g c_h echo_fb echo_dmp crush dsamp cutoff reso arp_mode arp_ord").split()
+       "c_a c_b c_c c_d c_e c_f c_g c_h echo_fb echo_dmp crush dsamp cutoff reso arp_mode arp_ord "
+       "m_speed m_vol m_pitch m_shape " + " ".join(f"mv{n}" for n in range(1, 9)) + " "
+       + " ".join(f"mp{n}" for n in range(1, 9)) + " " + " ".join(f"md{n}" for n in range(1, 9))).split()
 NAMES = ("Volume", "Chip", "Lane", "Shape", "Stack", "Level", "Noise Rate", "Decay", "Step 1", "Step 2", "Step 3",
          "Step 4", "Length", "Ticks", "Clock", "Run", "Clock Lift", "Data Line", "Row Short", "Tick Drag", "Gate Tear",
          "Bus Bleed", "Pins", "Bend", "Serial", "PWM Depth", "Filter Sweep", "Sweep Time", "Vibrato", "Vib Speed",
          "Echo", "Echo Ticks", "Velocity", "Mono", "Glide", "Bounce", "Key Sync", "LED Filter", "Wide", "Echo Pong",
          "Chip A", "Chip B", "Chip C", "Chip D", "Chip E", "Chip F", "Chip G", "Chip H", "Echo Fdbk", "Echo Damp",
-         "Crush", "Downsample", "Cutoff", "Resonance", "Arp Mode", "Arp Order")
+         "Crush", "Downsample", "Cutoff", "Resonance", "Arp Mode", "Arp Order", "Macro Speed", "Vol Macro", "Pitch Macro",
+         "Shape Macro", *(f"Vol Step {n}" for n in range(1, 9)), *(f"Pitch Step {n}" for n in range(1, 9)),
+         *(f"Shape Step {n}" for n in range(1, 9)))
 CHIPS = ["2A03 NTSC", "2A07 PAL", "Pocket DMG", "Pocket CGB", "3-8910", "76489", "Keygen", "2612 FM", "6581",
          "Beeper", "Block 25"]
 MACROS = "c_a c_b c_c c_d c_e c_f c_g c_h".split()
 REGISTER = [str(k) for k in range(16)]     # chip-neutral wheel steps; the readouts carry the meaning
 ONOFF = ["Off", "On"]
+MODES = ["Off", "Once"] + [f"Loop {n}" for n in range(1, 9)]
+MODE_IDS = ("m_vol", "m_pitch", "m_shape")
+VOL_STEPS = [f"mv{n}" for n in range(1, 9)]
+PITCH_STEPS = [f"mp{n}" for n in range(1, 9)]
+SHAPE_STEPS = [f"md{n}" for n in range(1, 9)]
 CHOICES = {"chip": CHIPS, "lane": ["Tone", "Color", "Noise"], "stack": ["Single", "Dual"],
            "clock": ["PAL 50", "NTSC 60", "Host x24", "Fast 100", "Game 20", "Redstone 10"], "run": ONOFF,
            "arp_mode": ["Table", "Chord", "Chord 2 Oct", "Chord 3 Oct"],
            "arp_ord": ["Up", "Down", "Up/Down", "Played", "Random"], **{m: REGISTER for m in MACROS},
-           "b_pins": ["Low", "Mid", "High"], "b_on": ONOFF,
+           "b_pins": ["Low", "Mid", "High"], "b_on": ONOFF, **{m: MODES for m in ("m_vol", "m_pitch", "m_shape")},
            **{d: ONOFF for d in "d_vel d_mono d_glide d_bounce d_sync d_led d_wide d_pong".split()}}
 # plain range, display steps (frames), default plain value
 RANGES = {"vol": (0, 100, 0, 75), "shape": (0, 3, 4, 1), "level": (0, 15, 16, 13), "noise": (0, 15, 16, 5),
@@ -71,7 +80,9 @@ RANGES = {"vol": (0, 100, 0, 75), "shape": (0, 3, 4, 1), "level": (0, 15, 16, 13
           "k_time": (1, 32, 32, 8), "vib": (0, 15, 16, 0), "vib_spd": (1, 15, 15, 6), "echo": (0, 100, 0, 0),
           "echo_t": (1, 16, 16, 3), **{b: (0, 100, 0, 0) for b in "b_clock b_data b_row b_tick b_gate b_bleed".split()},
           "echo_fb": (0, 100, 0, 0), "echo_dmp": (0, 100, 0, 0), "crush": (0, 15, 16, 0), "dsamp": (0, 15, 16, 0),
-          "cutoff": (0, 100, 0, 100), "reso": (0, 100, 0, 0)}
+          "cutoff": (0, 100, 0, 100), "reso": (0, 100, 0, 0), "m_speed": (1, 12, 12, 2),
+          **{f"mv{n}": (0, 15, 16, 15) for n in range(1, 9)}, **{f"mp{n}": (-24, 24, 49, 0) for n in range(1, 9)},
+          **{f"md{n}": (0, 3, 4, 1) for n in range(1, 9)}}
 BOOL_DEFAULT_ON = {"d_sync", "d_wide", "d_pong"}
 
 # Q-Link rows of four, top to bottom (the plugin's single orientation is rows, as in 0.2.0).
@@ -83,6 +94,9 @@ PAGES = [
     ("FX", ["echo", "echo_t", "echo_fb", "echo_dmp", "crush", "dsamp", "cutoff", "reso"]),
     ("DIPS", ["d_vel", "d_mono", "d_glide", "d_bounce", "d_sync", "d_led", "d_wide", "d_pong"]),
     ("BENT", ["b_clock", "b_data", "b_row", "b_tick", "b_gate", "b_bleed", "b_pins", "b_on"]),
+    # 0.4.0 macro lanes: volume and pitch lanes (rows 1-4), then the shape lane and the lane modes.
+    ("MACRO", VOL_STEPS + PITCH_STEPS),
+    ("MACRO 2", SHAPE_STEPS + list(MODE_IDS) + ["m_speed"]),
 ]
 
 
@@ -380,6 +394,8 @@ def serial_key(v):
 
 def readout_texts(pid):
     """Frame texts for a readout: one entry per frame, frame k = normalised k/(n-1)."""
+    if pid in MODE_IDS:
+        return [m.upper() for m in MODES]
     lo, hi, steps, _ = RANGES[pid]
     n = steps or 101
     vals = [lo + (hi - lo) * k / (n - 1) for k in range(n)]
@@ -408,6 +424,14 @@ def readout_texts(pid):
         return [f"#{v + 1}" for v in vals]
     if pid == "length":
         return [f"{v} ROW" + ("S" if v > 1 else "") for v in vals]
+    if pid in VOL_STEPS:
+        return [str(v) for v in vals]
+    if pid in SHAPE_STEPS:
+        return [f"#{v + 1}" for v in vals]
+    if pid in PITCH_STEPS:
+        return [("+" if v > 0 else "") + (f"{v:02d}" if v >= 0 else f"-{-v:02d}") for v in vals]
+    if pid == "m_speed":
+        return [f"{v} TK" for v in vals]
     if pid in ("ticks", "k_time", "echo_t"):
         return [f"{v} TK" for v in vals]
     if pid in ("s1", "s2", "s3", "s4"):
@@ -1012,6 +1036,100 @@ def chip_page(params, assets):
     return im, [], extra, rects
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# MACRO and MACRO 2 (0.4.0): three 8-step lanes, the way tracker drivers' instrument macros worked
+# ---------------------------------------------------------------------------------------------------------------
+MAC_FACE, MAC_LIGHT, MAC_DARK = (40, 84, 76, 255), (140, 214, 190, 255), (8, 30, 26, 255)
+MAC_GREEN, MAC_PALE = (120, 255, 190, 255), (196, 234, 222, 255)
+
+
+def macro_band(d, assets, params, ids, y, h, title, kind, plan, rects):
+    """One lane: eight stepped faders in two Q-Link groups of four, each fader over a readout."""
+    cw, gap_x, group_gap, x0 = 146, 4, 24, 30
+    ptext(d, (32, y - 12), title, 2, MAC_GREEN, anchor="lm")
+    frames = {"vol": 16, "pitch": 49, "shape": 4}[kind]
+    fader_h = h - 40 - 62
+    key = f"mfader_{kind}.png"
+    if key not in assets:
+        assets[key] = fader_strip(64, fader_h, frames)
+        colour = {"vol": MAC_GREEN, "pitch": (255, 224, 92, 255), "shape": (255, 150, 90, 255)}[kind]
+        rows = []
+        for t, v in zip(readout_texts(ids[0]), range(frames)):
+            lines = [(t, 4, colour if (kind != "pitch" or t.strip("+-0")) else (232, 236, 248, 255), 17)]
+            if kind == "vol":
+                lines.append((f"{round(v / 15 * 100)}%", 1, (150, 220, 190, 255), 42))
+            elif kind == "pitch":
+                lines.append((interval(v - 24), 1, (150, 220, 255, 255), 42))
+            else:
+                lines.append(("SHAPE", 1, (255, 190, 150, 255), 42))
+            rows.append(lines)
+        assets[f"mlcd_{kind}.png"] = lcd_strip(rows, cw - 24, 52, (120, 255, 190, 255) if kind == "vol" else (255, 200, 60, 255), 3)
+    for i, pid in enumerate(ids):
+        grp, k = divmod(i, 4)
+        x = x0 + grp * (4 * (cw + gap_x) + group_gap) + k * (cw + gap_x)
+        bevel(d, (x, y, x + cw - 1, y + h - 1), MAC_LIGHT, MAC_DARK, MAC_FACE, 3)
+        bevel(d, (x + 8, y + 7, x + cw - 9, y + 31), MAC_DARK, MAC_LIGHT, (30, 62, 56, 255), 2)
+        ptext(d, (x + cw / 2, y + 19), f"STEP {i + 1}", 2, (255, 255, 255, 255), anchor="mm")
+        fx = x + (cw - 64) // 2
+        d.rectangle((fx - 10, y + 40, fx + 73, y + 40 + fader_h), fill=(14, 40, 35, 255))
+        bevel(d, (fx - 10, y + 40, fx + 73, y + 40 + fader_h), MAC_DARK, MAC_LIGHT, None, 2)
+        for t in range(9):
+            yy = y + 48 + t * (fader_h - 16) / 8
+            d.line((fx - 4, yy, fx + (2 if t % 4 else 8), yy), fill=MAC_LIGHT, width=2)
+        d.rectangle((x + 10, y + h - 56, x + cw - 11, y + h - 6), fill=(6, 14, 12, 255))
+        bevel(d, (x + 10, y + h - 56, x + cw - 11, y + h - 6), MAC_DARK, MAC_LIGHT, None, 2)
+        entry = dict(pid=pid, cell=(x, y, cw, h), overlay="pitch overlay" if kind == "pitch" else "knob overlay",
+                     drag="Vertical", knob=(key, (fx - x, 40, 64, fader_h)),
+                     readout=(f"mlcd_{kind}.png", (12, h - 54, cw - 24, 52 - 0)))
+        plan.append(entry)
+    for grp in range(2):
+        gx = x0 + grp * (4 * (cw + gap_x) + group_gap)
+        rects.append(f"{gx - 6} {y - 6} {4 * (cw + gap_x) - gap_x + 12} {h + 12}")
+
+
+def macro_page(params, assets):
+    im = Image.new("RGBA", (W, H), (18, 44, 40, 255))
+    header(im, "MACRO LANES", "Volume and pitch per note: 8 steps, one step every Macro Speed ticks (set on MACRO 2)", (14, 30, 28))
+    d = ImageDraw.Draw(im)
+    plan, rects = [], []
+    macro_band(d, assets, params, VOL_STEPS, 96, 250, "VOLUME LANE  0 = SILENT, 15 = FULL LEVEL  (Q-LINK BANKS 1 AND 2)", "vol", plan, rects)
+    macro_band(d, assets, params, PITCH_STEPS, 368, 250, "PITCH LANE  SEMITONES ADDED TO THE NOTE  (Q-LINK BANKS 3 AND 4)", "pitch", plan, rects)
+    return im, plan, [], rects
+
+
+def macro2_page(params, assets):
+    im = Image.new("RGBA", (W, H), (20, 40, 46, 255))
+    header(im, "MACRO LANES 2", "Shape lane, the three lane switches and the speed. Off = lane does nothing", (14, 28, 32))
+    d = ImageDraw.Draw(im)
+    plan, rects = [], []
+    macro_band(d, assets, params, SHAPE_STEPS, 96, 250, "SHAPE LANE  PULSE DUTY / WAVE / PATCH #1 TO #4  (Q-LINK BANKS 1 AND 2)", "shape", plan, rects)
+    y, ch, cw = 392, 206, 292
+    xs = (30, 339, 649, 958)
+    ptext(d, (32, y - 12), "LANE SWITCHES AND SPEED  (Q-LINK BANK 3)", 2, MAC_GREEN, anchor="lm")
+    hints = {"m_vol": "OFF / ONCE / LOOP 1-8", "m_pitch": "OFF / ONCE / LOOP 1-8", "m_shape": "OFF / ONCE / LOOP 1-8",
+             "m_speed": "TICKS PER STEP"}
+    notes = {"m_vol": "ONCE = PLAY 1-8, HOLD 8", "m_pitch": "LOOP N = BACK TO STEP N", "m_shape": "OFF = NO CHANGE TO THE SOUND",
+             "m_speed": "SHARED BY ALL THREE LANES"}
+    for i, pid in enumerate(list(MODE_IDS) + ["m_speed"]):
+        x = xs[i]
+        bevel(d, (x, y, x + cw - 1, y + ch - 1), MAC_LIGHT, MAC_DARK, MAC_FACE, 3)
+        bevel(d, (x + 8, y + 7, x + cw - 9, y + 31), MAC_DARK, MAC_LIGHT, (30, 62, 56, 255), 2)
+        ptext(d, (x + 18, y + 19), params[pid].name.upper(), 2, (255, 255, 255, 255), anchor="lm")
+        ptext(d, (x + cw - 18, y + 19), f"{params[pid].index:02X}", 2, MAC_LIGHT, anchor="rm")
+        kr = 92
+        wx0, wy0, wx1 = x + 124, y + 54, x + cw - 16
+        d.rectangle((wx0, wy0, wx1, wy0 + 56), fill=(6, 14, 12, 255))
+        bevel(d, (wx0, wy0, wx1, wy0 + 56), MAC_DARK, MAC_LIGHT, None, 2)
+        assets[f"mlcd_{pid}.png"] = lcd_strip([[(t, 4, MAC_GREEN, 24)] for t in readout_texts(pid)], wx1 - wx0 - 8, 48,
+                                              (120, 255, 190, 255), 3)
+        ptext(d, (x + cw / 2 + 50, y + ch - 36), hints[pid], 1, MAC_PALE, anchor="mm")
+        ptext(d, (x + cw / 2 + 50, y + ch - 20), notes[pid], 1, MAC_LIGHT, anchor="mm")
+        plan.append(dict(pid=pid, cell=(x, y, cw, ch), overlay="knob overlay", knob=("knob_tracker_s.png", (16, 40, kr, kr)),
+                         readout=(f"mlcd_{pid}.png", (wx0 - x + 4, wy0 - y + 4, wx1 - wx0 - 8, 48))))
+    rects.append(f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}")
+    return im, plan, [], rects
+
+
 def fx_page(params, assets):
     """FX bus: a rack unit. Row 1 echo, row 2 the DAC and the filter."""
     face, light, darkc = (52, 50, 58, 255), (120, 118, 130, 255), (16, 16, 20, 255)
@@ -1291,7 +1409,8 @@ def generate(path):
     defs = {name: ui.overlay_component("KnobOverlay", ui.knob_overlay_data(bipolar), "ff262728")
             for name, bipolar in (("knob overlay", False), ("pitch overlay", True))}
     builders = {"MAIN": (main_page, "ffe2262b"), "ARP": (arp_page, "ffffe05c"), "CHIP": (chip_page, "ff3cdcff"),
-                "FX": (fx_page, "ffffb03c"), "DIPS": (dips_page, "ffffffff")}
+                "FX": (fx_page, "ffffb03c"), "DIPS": (dips_page, "ffffffff"),
+                "MACRO": (macro_page, "ff78ffbe"), "MACRO 2": (macro2_page, "ff78ffbe")}
     proofs, tabs, sdk_pages = {}, [], []
     for t, (name, ids) in enumerate(PAGES):
         if name == "BENT":
@@ -1305,7 +1424,7 @@ def generate(path):
             if name != "CHIP" and [e["pid"] for e in plan] != ids:
                 raise ValueError(f"{name}: drawn cells do not follow the Q-Link order")
             proof, children = build_page(name, bg, plan, extra, params, assets, defs, focus)
-        filename = f"bg_{name.lower()}.png"
+        filename = f"bg_{name.lower().replace(' ', '_')}.png"
         assets[filename] = bg.convert("RGB")
         proofs[f"ChipCore - {name}.png"] = proof.convert("RGB")
         tabs.append(ui.obj(("version", 1), ("tabName", name), ("fnKeyIndex", t), ("fnKeySubIndex", 0),

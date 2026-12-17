@@ -68,7 +68,8 @@ public:
         if (lane == 2) inc *= 4.0 + noise;                   // noise: the key sets the clock of the random bit
         s.inc = uint32_t(inc > 2147483647.0 ? 2147483647.0 : inc);
         if (trigger) {
-            s.on = true; s.phase = 0;
+            if (!s.on) s.phase = 0;      // retrigger keeps the phase
+            s.on = true;
             if (lane == 2) s.noiseLeft = int(rate_ * (.012 * (1 << s.shape)));
             clickLeft_ = c_.click ? int(rate_ * 1e-4 * c_.click) : 0;
             if (lane == 0) { current_ = slot; muxLeft_ = samplesPerTick() * (c_.mux + 1); }

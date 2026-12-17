@@ -1,6 +1,6 @@
-# ChipCore touch panel (0.3.0)
+# ChipCore touch panel (0.4.0)
 
-Six function keys: **MAIN, ARP, CHIP, FX, DIPS, BENT**. On every page the four controls across a row are one Q-Link bank, left to right (`RowTopDown`; two banks per page, three on ARP and CHIP). The look is an early home console running a cracktro: grey console plastic, a green-phosphor CRT, a cartridge, a bevelled pattern editor, a keygen window over copper bars, a rack-unit effects bus, a cartridge board with DIP switches, and the family BENT board.
+Eight function keys: **MAIN, ARP, CHIP, FX, DIPS, BENT, MACRO, MACRO 2**. On every page the four controls across a row are one Q-Link bank, left to right (`RowTopDown`; two banks per page, three on ARP and CHIP). The look is an early home console running a cracktro: grey console plastic, a green-phosphor CRT, a cartridge, a bevelled pattern editor, a keygen window over copper bars, a rack-unit effects bus, a cartridge board with DIP switches, and the family BENT board.
 
 | Page | Bank 1 | Bank 2 | Look |
 |---|---|---|---|
@@ -9,6 +9,8 @@ Six function keys: **MAIN, ARP, CHIP, FX, DIPS, BENT**. On every page the four c
 | CHIP | Chip A–D | Chip E–H; bank 3: Serial, PWM Depth, Filter Sweep, Sweep Time | the keygen window over copper bars. Dynamic: the chip name, the info line, each slot's title / hint and the "Q-Link bank" label of row 1 are radio images bound to Chip (off image transparent, so only the selected chip's image shows; a tap re-selects the same chip). Each register family has its own knob + 16-frame readout per slot, shown with `IndexedEnabling` / `RangedEnabling` on Chip. On KEYGEN the top row shows the 0.2.0 controls (bank 3) |
 | FX | Echo, Echo Ticks, Echo Fdbk, Echo Damp | Crush, Downsample, Cutoff, Resonance | dark rack unit with screws, console knobs, amber readouts |
 | DIPS | Velocity, Mono, Glide, Bounce (DSW1) | Key Sync, LED Filter, Wide, Echo Pong (DSW2) | green cartridge board, two blue DIP blocks (slider up = ON), gold edge connector, an operator's settings sheet |
+| MACRO | Vol Step 1–4 | Vol Step 5–8; bank 3 and 4: Pitch Step 1–4, 5–8 | teal tracker panel; eight 16-position volume faders over a readout (value and percent), eight 49-position pitch faders with a centre detent (value and interval) |
+| MACRO 2 | Shape Step 1–4 | Shape Step 5–8; bank 3: Vol Macro, Pitch Macro, Shape Macro, Macro Speed | the shape lane as 4-position faders, then four tracker knobs with LCD readouts (OFF / ONCE / LOOP 1–8, ticks per step) |
 | BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend | `bent_board.py` (MoodRing master, unchanged), REV GC-18, umber, pixel moth, cracktro marker notes and a `keygen` EPROM |
 
 Every number on MAIN, ARP, CHIP and FX is a film strip in the 5×7 pixel font drawn by `make_skin.py` (frame k = normalised k/(n−1), one frame per value), so readouts look like the hardware rather than the MPC's system font. Widgets used: `Knob` film strips, `Button`, `Focus`, `KnobOverlay` (double-tap a knob). No `MenuOverlay` (it is blank for third-party plugins).

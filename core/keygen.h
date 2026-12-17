@@ -258,10 +258,14 @@ public:
         v.lane = lane; v.shape = clampi(shape, 0, 3); v.noise = clampi(noise, 0, 15);
         v.level = clampi(level, 0, 15); v.vol = (v.level * 64 + 7) / 15;
         v.hz = hz > 0 && std::isfinite(hz) ? hz : 0;
+        const bool wasOn = v.on;           // a retrigger keeps phase: no one-sample step
         if (trigger) {
-            v.on = true; v.listT = 0; v.listDiv = 0;
-            if (s_.keySync) v.t = 0;
-            v.phase = v.phase2 = 0;
+            v.on = true;
+            if (!wasOn) {                  // a still-sounding voice keeps its list position, t and phase
+                v.listT = 0; v.listDiv = 0;
+                if (s_.keySync) v.t = 0;
+                v.phase = v.phase2 = 0;
+            }
         }
         if (lane == 2) {
             const int tune = s_.drumTune <= 8 ? s_.drumTune : s_.drumTune - 16;
@@ -271,7 +275,7 @@ public:
             return;
         }
         setPitch(v);
-        if (trigger || reshape) buildTable(v);
+        if (reshape || (trigger && !wasOn)) buildTable(v);
     }
     // One replay tick for this channel: advance sweeps and the performance list.
     void advance(int slot) {

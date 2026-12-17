@@ -55,6 +55,8 @@ class Instrument {
     BlockBank block[2];
     FxBus bus;
     float hist2[8]{};
+    float trimL=1.f,trimR=1.f;      // KEYGEN pan trim of the current factory program (patch.h kPanTrim)
+    bool trimStale=true;
     int lastNote=-1;
     std::array<double,176> hz{}; // MIDI -24 .. 151
     double rate=44100,bpm=120,pitchFactor=1,tickInc=50./44100,tickHz=50;
@@ -63,6 +65,15 @@ class Instrument {
     bool prepared=false,dirty=false,pedal=false;
     bool regsTouched[2]{};          // console registers written since the last reset
     uint64_t counter=0;
+    // Retrigger bridge: when a key that is still sounding is struck again, the chip's new
+    // output may start somewhere else on the waveform. The first new sample is pinned to the
+    // last one sent and the difference fades out over kBridge samples (~0.5 ms), so a hard
+    // repeat is never a one-sample step. Chips also keep their own phase/envelope (see
+    // keygen.h / fm.h / beeper.h / block.h voice()).
+    static constexpr int kBridge=24;
+    bool bridgePending=false;
+    int bridgeLeft=0;
+    float bridgeL=0,bridgeR=0,lastL=0,lastR=0;
     uint32_t rng=0x9e3779b9u;       // used exclusively by BENT
     uint32_t arpRng=0x6d2b79f5u;    // Arp Order: Random
     // Chord arpeggio: held notes in the order they were played.
@@ -183,7 +194,26 @@ class Instrument {
             }
         }
     }
+    // ---- 0.4.0 macro lanes. A lane is 8 steps; step = life / Macro Speed ticks. Once holds step 8,
+    // Loop n jumps back to step n. Returns -1 when the lane is off. life restarts with every note.
+    int macroStep(const Key& k,int mode) const {
+        if(mode<=0) return -1;
+        const int pos=k.life/std::max(1,pi(MacroSpeed));
+        if(pos<8) return pos;
+        if(mode==1) return 7;
+        const int start=mode-2;
+        return start+(pos-8)%(8-start);
+    }
+    bool macrosOn() const { return pi(VolMode)>0 || pi(PitchMode)>0 || pi(ShapeMode)>0; }
+    int macroSig(const Key& k) const {   // changes whenever any lane moves to a new step
+        return (macroStep(k,pi(VolMode))+1) | ((macroStep(k,pi(PitchMode))+1)<<4) | ((macroStep(k,pi(ShapeMode))+1)<<8);
+    }
+    int shapeNow(const Key& k) const {
+        const int s=macroStep(k,pi(ShapeMode));
+        return s>=0 ? pi(static_cast<Index>(ShapeStep1+s)) : pi(Shape);
+    }
     int dutyNow(const Key& k) const {
+        if(pi(ShapeMode)>0) return shapeNow(k);
         const auto& seq=ctl::dutySeqs[limit(reg(0),0,15)];
         if(!seq.n) return pi(Shape);
         const int s=seq.hold?std::min(k.dutyStep,seq.n-1):k.dutyStep%seq.n;
@@ -223,8 +253,10 @@ class Instrument {
         const int pin=pi(Pins);
         if(bent() && (bits&255u)<p[RowShort]*2.55f)
             row=(row^(1+pin))%pi(Length);
+        { const int vs=macroStep(k,pi(VolMode)); if(vs>=0) level=(level*pi(static_cast<Index>(VolStep1+vs))+7)/15; }
         const bool table=pi(Run) && !chordMode();
         int note=k.note+(table?pi(static_cast<Index>(Step1+row)):0);
+        { const int ps=macroStep(k,pi(PitchMode)); if(ps>=0) note+=pi(static_cast<Index>(PitchStep1+ps)); }
         double frequency=hz[limit(note+24,0,175)]*pitchFactor;
         // Tracker-style pitch effects, written to the chip once per tick (control rate).
         // At their defaults (no vibrato, no glide) the frequency is untouched.
@@ -241,23 +273,45 @@ class Instrument {
         }
         level=limit(level,0,15);
         const int b=i/4, s=i%4;
+        const int shapeV=shapeNow(k);
         switch(profile) {
             case PAy: case PSn:
                 if(profile==PAy) configureChip(b);
-                psg[profile-4][b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
-            case PKeygen: configureChip(b); keygen[b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
-            case PFm: configureChip(b); fm[b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
-            case PSid: configureChip(b); sid[b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
-            case PBeeper: configureChip(b); beeper[b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
-            case PBlock: configureChip(b); block[b].voice(s,lane,frequency,level,pi(Shape),pi(Noise),trigger); break;
+                psg[profile-4][b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
+            case PKeygen: configureChip(b); keygen[b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
+            case PFm: configureChip(b); fm[b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
+            case PSid: configureChip(b); sid[b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
+            case PBeeper: configureChip(b); beeper[b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
+            case PBlock: configureChip(b); block[b].voice(s,lane,frequency,level,shapeV,pi(Noise),trigger); break;
             default: {
                 consoleRegisters(i,trigger,level);
-                const int shape=(s<2 && lane==0)?dutyNow(k):pi(Shape);
+                const int shape=(s<2 && lane==0)?dutyNow(k):shapeV;
                 console[profile][b].voice(s,lane,frequency,level,shape,pi(Noise),trigger);
             }
         }
     }
+    // Which factory program are the settings? Exact match on every parameter. Once the user
+    // edits a knob there is no match and the last program's trim stays (a KEYGEN patch keeps
+    // its centring); any other chip has none.
+    void resolveTrim() {
+        trimStale=false;
+        float db=-1.f;
+        for(int i=0;i<kProgramCount && db<0.f;++i) {
+            bool same=true;
+            for(int j=0;j<kParamCount && same;++j)   // host round trips are 0..1 floats: allow a hair
+                same=std::fabs(programs[i].values[j]-p[j])<=1e-3f*(params[j].max-params[j].min)+1e-6f;
+            if(same) db=kPanTrim[i];
+        }
+        if(db<0.f) {
+            if(profile!=PKeygen) {trimL=trimR=1.f;}
+            return;
+        }
+        const double gl=std::pow(10.,-db/40.), gr=std::pow(10.,db/40.);
+        const double n=std::sqrt(1.36/(gl*gl+.36*gr*gr));  // a lone lead keeps its level
+        trimL=float(gl*n); trimR=float(gr*n);
+    }
     void sync() {
+        if(trimStale) resolveTrim();
         if(profile!=pi(Chip)||lane!=pi(Lane)||banks!=1+pi(Stack)) {
             // Routing changes kill old voices, but a pedal or wheel event at the
             // very same MIDI offset still applies to the *new* chip.
@@ -336,7 +390,9 @@ class Instrument {
                 }
             }
         }
+        const int macroBefore=macrosOn()?macroSig(k):0;
         if(k.life<1000000) ++k.life;
+        if(macrosOn() && macroSig(k)!=macroBefore) rewrite=true;
         if(p[Vibrato]>0) {k.vibPhase=(k.vibPhase+pi(VibSpeed))&63; rewrite=true;}
         if(k.glide!=0.f) { // portamento: half a semitone per tick
             k.glide=k.glide>0?std::max(0.f,k.glide-.5f):std::min(0.f,k.glide+.5f);
@@ -390,6 +446,7 @@ class Instrument {
             float a,b; keygen[1].sample(a,b,wide);
             l=(l+a)*.5f; r=(r+b)*.5f;
         }
+        if(wide) {l*=trimL; r*=trimR;}
         if(bent() && p[BusBleed]>0) {
             int d=(1<<(pi(Pins)+1))-1;
             float a=p[BusBleed]*.0065f;
@@ -411,6 +468,7 @@ class Instrument {
     }
     void start(int best,int note,int velocity,float from) {
         auto& k=keys[best];
+        if(k.note>=0) bridgePending=true;   // struck while still sounding: bridge the output
         k=Key{}; k.note=note;k.vel=limit(velocity,1,127); k.age=++counter;
         k.glide=std::clamp(from,-48.f,48.f);
         if(hasDrop() && reg(6)>0) k.drop=2.f*reg(6);
@@ -440,6 +498,7 @@ public:
     }
     void reset() {
         for(auto& k:keys) k=Key{};
+        bridgePending=false; bridgeLeft=0; lastL=lastR=0;
         held.fill(0); counter=0; pedal=false; pitchFactor=1; rng=0x9e3779b9u; arpRng=0x6d2b79f5u;
         hist=0; for(auto& h:history) h=0; for(auto& h:hist2) h=0;
         lastNote=-1; chordClear();
@@ -458,7 +517,7 @@ public:
         const auto& d=params[i]; v=std::clamp(v,d.min,d.max);
         if(d.steps) v=std::round(v);
         if(v==p[i]) return;
-        p[i]=v;
+        p[i]=v; trimStale=true;
         if(i==Bend || i==BusBleed) {for(auto& h:history) h=0; for(auto& h:hist2) h=0; hist=0;}
         if(i==Clock||i==TickDrag||i==Bend) setClock();
         if(i==ArpMode || (i==Run && chordCount)) { // switching arp style: start the chord afresh
@@ -559,6 +618,12 @@ public:
                     if(fxOn) bus.process(x,y,f);
                 }
                 x*=gain; y*=gain;
+                if(bridgePending) {bridgePending=false; bridgeL=lastL-x; bridgeR=lastR-y; bridgeLeft=kBridge;}
+                if(bridgeLeft>0) {
+                    const float w=float(bridgeLeft--)/kBridge;
+                    x+=bridgeL*w; y+=bridgeR*w;
+                }
+                lastL=x; lastR=y;
                 if(l) l[pos+j]=x;
                 if(r) r[pos+j]=y;
             }

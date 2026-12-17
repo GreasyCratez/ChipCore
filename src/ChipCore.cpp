@@ -14,7 +14,7 @@ class ChipCore : public mpc::Plugin {
         mpc::PluginInfo i;
         i.name="ChipCore"; i.vendor="GreasyCratez";
         i.uniqueId=MPC_FOURCC('G', 'x', 'b', 'f');
-        i.version=3020; i.isInstrument=true; i.numInputs=0; i.numOutputs=2;
+        i.version=4000; i.isInstrument=true; i.numInputs=0; i.numOutputs=2;
         return i;
     }
     void controls() {

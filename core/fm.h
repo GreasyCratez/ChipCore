@@ -157,8 +157,12 @@ public:
         if (lane == 2) { if (trigger) { v.on = true; triggerDrum(v); } return; }
         setIncs(v);
         if (trigger) {
-            v.on = true; v.fbPrev[0] = v.fbPrev[1] = 0;
-            for (auto& o : v.op) { o.stage = 1; o.env = 0; o.phase = 0; }
+            // A retrigger of a sounding voice keeps its phases, feedback and envelope level and
+            // attacks from where it is; only a silent voice starts from zero.
+            const bool was = v.on;
+            v.on = true;
+            if (!was) v.fbPrev[0] = v.fbPrev[1] = 0;
+            for (auto& o : v.op) { if (!was) { o.env = 0; o.phase = 0; } o.stage = 1; }
         }
     }
     void silence(int slot) {

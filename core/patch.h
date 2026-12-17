@@ -17,6 +17,12 @@ enum Index {
     // the FX bus (now on every chip) and the console-style arpeggiator.
     ChipA, ChipB, ChipC, ChipD, ChipE, ChipF, ChipG, ChipH,
     EchoFeedback, EchoDamp, Crush, Downsample, Cutoff, Resonance, ArpMode, ArpOrder,
+    // 0.4.0: macro lanes. Three 8-step lanes (volume, pitch, shape) that play per note, one step every
+    // Macro Speed ticks, the way tracker drivers' instrument macros did. Mode 0 = lane off.
+    MacroSpeed, VolMode, PitchMode, ShapeMode,
+    VolStep1, VolStep2, VolStep3, VolStep4, VolStep5, VolStep6, VolStep7, VolStep8,
+    PitchStep1, PitchStep2, PitchStep3, PitchStep4, PitchStep5, PitchStep6, PitchStep7, PitchStep8,
+    ShapeStep1, ShapeStep2, ShapeStep3, ShapeStep4, ShapeStep5, ShapeStep6, ShapeStep7, ShapeStep8,
     kParamCount
 };
 struct Parameter {
@@ -37,6 +43,7 @@ inline constexpr const char* stacks[] = {"Single","Dual"};
 inline constexpr const char* clocks[] = {"PAL 50","NTSC 60","Host x24","Fast 100","Game 20","Redstone 10"};
 inline constexpr const char* arpModes[] = {"Table","Chord","Chord 2 Oct","Chord 3 Oct"};
 inline constexpr const char* arpOrders[] = {"Up","Down","Up/Down","Played","Random"};
+inline constexpr const char* macroModes[] = {"Off","Once","Loop 1","Loop 2","Loop 3","Loop 4","Loop 5","Loop 6","Loop 7","Loop 8"};
 inline constexpr const char* pins[] = {"Low","Mid","High"};
 inline constexpr const char* onOff[] = {"Off","On"};
 inline constexpr Parameter params[kParamCount] = {
@@ -81,7 +88,22 @@ inline constexpr Parameter params[kParamCount] = {
     {"cutoff","Cutoff",0,100,100,0,nullptr,"%"},       // bus low-pass, 100 = open
     {"reso","Resonance",0,100,0,0,nullptr,"%"},
     {"arp_mode","Arp Mode",0,3,0,4,arpModes},          // Table = 0.2.0 step table
-    {"arp_ord","Arp Order",0,4,0,5,arpOrders}
+    {"arp_ord","Arp Order",0,4,0,5,arpOrders},
+    // 0.4.0 macro lanes. Off = the lane does nothing (every patch before 0.4.0 sounds as it did).
+    // Once = play steps 1..8 then hold step 8; Loop n = after step 8 jump back to step n.
+    {"m_speed","Macro Speed",1,12,2,12,nullptr,"tk"},
+    {"m_vol","Vol Macro",0,9,0,10,macroModes}, {"m_pitch","Pitch Macro",0,9,0,10,macroModes},
+    {"m_shape","Shape Macro",0,9,0,10,macroModes},
+    {"mv1","Vol Step 1",0,15,15,16}, {"mv2","Vol Step 2",0,15,15,16}, {"mv3","Vol Step 3",0,15,15,16},
+    {"mv4","Vol Step 4",0,15,15,16}, {"mv5","Vol Step 5",0,15,15,16}, {"mv6","Vol Step 6",0,15,15,16},
+    {"mv7","Vol Step 7",0,15,15,16}, {"mv8","Vol Step 8",0,15,15,16},
+    {"mp1","Pitch Step 1",-24,24,0,49,nullptr,"st"}, {"mp2","Pitch Step 2",-24,24,0,49,nullptr,"st"},
+    {"mp3","Pitch Step 3",-24,24,0,49,nullptr,"st"}, {"mp4","Pitch Step 4",-24,24,0,49,nullptr,"st"},
+    {"mp5","Pitch Step 5",-24,24,0,49,nullptr,"st"}, {"mp6","Pitch Step 6",-24,24,0,49,nullptr,"st"},
+    {"mp7","Pitch Step 7",-24,24,0,49,nullptr,"st"}, {"mp8","Pitch Step 8",-24,24,0,49,nullptr,"st"},
+    {"md1","Shape Step 1",0,3,1,4}, {"md2","Shape Step 2",0,3,1,4}, {"md3","Shape Step 3",0,3,1,4},
+    {"md4","Shape Step 4",0,3,1,4}, {"md5","Shape Step 5",0,3,1,4}, {"md6","Shape Step 6",0,3,1,4},
+    {"md7","Shape Step 7",0,3,1,4}, {"md8","Shape Step 8",0,3,1,4}
 };
 
 struct Program { const char* name; std::array<float,kParamCount> values{}; };
@@ -153,7 +175,41 @@ inline constexpr Program programs[] = {
     patch("Cart Chords", {{Chip,0},{Shape,1},{Run,1},{ArpMode,1},{Ticks,1},{Clock,1},{ChipB,3}}),
     patch("Buzzer Bass", {{Chip,4},{Lane,1},{Shape,0},{ChipD,2},{DMono,1}}),
     patch("Pocket Swell", {{Chip,2},{Shape,2},{ChipB,11}}),
-    patch("Crushed Cart", {{Chip,0},{Shape,2},{Crush,10},{Downsample,3},{Cutoff,55},{Resonance,40},{Echo,30},{EchoFeedback,55}})
+    patch("Crushed Cart", {{Chip,0},{Shape,2},{Crush,10},{Downsample,3},{Cutoff,55},{Resonance,40},{Echo,30},{EchoFeedback,55}}),
+    // 0.4.0: macro lanes. Appended.
+    patch("Pluck Macro", {{Chip,0},{VolMode,1},{MacroSpeed,2},{VolStep1,15},{VolStep2,13},{VolStep3,10},{VolStep4,8},
+                          {VolStep5,6},{VolStep6,4},{VolStep7,2},{VolStep8,0}}),
+    patch("Laser Drop", {{Chip,0},{Shape,2},{PitchMode,1},{MacroSpeed,1},{PitchStep1,12},{PitchStep2,9},{PitchStep3,6},
+                         {PitchStep4,3},{PitchStep5,0},{PitchStep6,-2},{PitchStep7,-4},{PitchStep8,-6},{VolMode,1},
+                         {VolStep2,15},{VolStep5,12},{VolStep7,8},{VolStep8,5}}),
+    patch("Duty Sweep", {{Chip,0},{ShapeMode,2},{MacroSpeed,3},{ShapeStep1,0},{ShapeStep2,1},{ShapeStep3,2},{ShapeStep4,3},
+                         {ShapeStep5,3},{ShapeStep6,2},{ShapeStep7,1},{ShapeStep8,0}}),
+    patch("Wah Bass", {{Chip,2},{DMono,1},{ShapeMode,2},{MacroSpeed,2},{ShapeStep1,0},{ShapeStep2,1},{ShapeStep3,2},
+                       {ShapeStep4,3},{ShapeStep5,2},{ShapeStep6,1},{ShapeStep7,0},{ShapeStep8,0}}),
+    patch("Chip Arp Macro", {{Chip,4},{Level,15},{PitchMode,2},{MacroSpeed,1},{PitchStep1,0},{PitchStep2,4},{PitchStep3,7},
+                             {PitchStep4,12},{PitchStep5,7},{PitchStep6,4},{PitchStep7,0},{PitchStep8,0}}),
+    patch("Siren Loop", {{Chip,5},{PitchMode,2},{MacroSpeed,2},{PitchStep1,0},{PitchStep2,2},{PitchStep3,4},{PitchStep4,6},
+                         {PitchStep5,8},{PitchStep6,6},{PitchStep7,4},{PitchStep8,2},{Level,14}}),
+    patch("Gated Pulse", {{Chip,0},{Shape,0},{VolMode,2},{MacroSpeed,2},{VolStep1,15},{VolStep2,15},{VolStep3,0},{VolStep4,0},
+                          {VolStep5,15},{VolStep6,9},{VolStep7,0},{VolStep8,0}}),
+    patch("Tremolo Lead", {{Chip,2},{VolMode,2},{MacroSpeed,1},{VolStep1,15},{VolStep2,13},{VolStep3,10},{VolStep4,13},
+                           {VolStep5,15},{VolStep6,13},{VolStep7,10},{VolStep8,13},{Vibrato,2},{VibSpeed,6}})
 };
 inline constexpr int kProgramCount = sizeof(programs)/sizeof(programs[0]);
+// KEYGEN pan trim per factory program, in dB (+ = the program's lone lead sat that far left).
+// The Wide matrix (L R R L at 100/60) parks the first channel's note left; the engine tilts
+// L/R by this much (power-neutral for a single note) so each program sits centred while it
+// keeps its own channel spread. Measured: summed L/R RMS of notes 48/60/72, vel 110, 1 s.
+// Indexed like programs[]. Only applied while Wide is on and the settings still are a factory program.
+inline constexpr float kPanTrim[kProgramCount] = {
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
+    0.000f, 4.565f, 5.089f, 4.447f, 4.437f, 4.437f, 4.437f, 4.437f,
+    4.372f, 4.437f, 0.000f, 0.000f, 4.600f, 4.812f, 0.000f, 0.000f,
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
+    0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f   // 0.4.0 macro programs
+};
+static_assert(sizeof(kPanTrim)/sizeof(kPanTrim[0])==kProgramCount, "kPanTrim must have one entry per program");
 } // namespace chipcore

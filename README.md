@@ -18,7 +18,7 @@ The chips:
 - **Beeper**: a 1-bit speaker. Chords are notes taking turns; drums are clicks.
 - **Block 25**: the note-block sound of a block-building game: plucked FM tones in a 25-key range, started on a 20 Hz game tick.
 
-Each key takes one real channel of the chip. A 50 Hz replay (or another clock) writes the chip registers. A 4-step tracker table, a chord arpeggiator, vibrato, glide, mono, an effects bus, DIP switches and a circuit-bent page work on every chip. There are 56 programs. ChipCore uses no ROMs, samples or game music.
+Each key takes one real channel of the chip. A 50 Hz replay (or another clock) writes the chip registers. A 4-step tracker table, a chord arpeggiator, vibrato, glide, mono, an effects bus, DIP switches and a circuit-bent page work on every chip. Three 8-step macro lanes (volume, pitch, shape) play per note, like tracker instrument macros. There are 64 programs. ChipCore uses no ROMs, samples or game music.
 
 Not affiliated with or endorsed by the makers of the original hardware.
 
@@ -44,7 +44,7 @@ One folder works on all models (32-bit and 64-bit). To remove ChipCore, delete t
 
 ## Pages and Q-Links
 
-ChipCore has six pages. The Q-Link banks are rows (`RowTopDown`): bank 1 is the top row, bank 2 the next row, left to right. ARP and CHIP have a third bank. The full description of each control is in the [manual](docs/MANUAL.md).
+ChipCore has eight pages. The Q-Link banks are rows (`RowTopDown`): bank 1 is the top row, bank 2 the next row, left to right. ARP and CHIP have a third bank. The full description of each control is in the [manual](docs/MANUAL.md).
 
 | Page | Bank 1 | Bank 2 | Bank 3 |
 |---|---|---|---|
@@ -54,6 +54,8 @@ ChipCore has six pages. The Q-Link banks are rows (`RowTopDown`): bank 1 is the 
 | FX | Echo, Echo Ticks, Echo Fdbk, Echo Damp | Crush, Downsample, Cutoff, Resonance | |
 | DIPS | Velocity, Mono, Glide, Bounce (DSW1) | Key Sync, LED Filter, Wide, Echo Pong (DSW2) | |
 | BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend | |
+| MACRO | Vol Step 1 to 4 | Vol Step 5 to 8 | Pitch Step 1 to 4; bank 4: Pitch Step 5 to 8 |
+| MACRO 2 | Shape Step 1 to 4 | Shape Step 5 to 8 | Vol Macro, Pitch Macro, Shape Macro, Macro Speed |
 
 On MAIN, you can also touch a line of the chip menu to select the chip.
 
@@ -98,6 +100,8 @@ MIT, Copyright (c) 2026 GreasyCratez ([LICENSE](LICENSE)). Some chip units adapt
 
 ## Changes
 
+- **0.4.0** (2026-12-14): Macro lanes. Two new pages, MACRO and MACRO 2: three 8-step lanes (volume, pitch, shape) that every note plays by itself, one step every Macro Speed ticks, each with Off, Once or Loop 1 to 8. Off by default, so older programs sound the same. 28 parameters (56 to 83) and 8 programs (57 to 64) added at the end. Tested on the MPC Key 61 (2026-12-17).
+- **0.3.3** (2026-12-14): Hitting the same note again hard no longer pops: a key that is still sounding keeps its phase, envelope and chip state (and the output is bridged over about half a millisecond), where before it restarted from zero in one sample. The KEYGEN programs 17 to 29 (Serial Valid to Bad Checksum, including Copper Bars) sat about 4.5 dB to the left because the Wide matrix puts the first channel's note left; each is now tilted to the centre (measured per program, kept spread). Parameters, order and sound design unchanged.
 - **0.3.2** (2026-12-12): picking a preset in the MPC's PRESET menu now moves the knobs on the screen to the preset's values. Before, the sound changed but the knobs kept showing the old settings. Sound and parameters unchanged.
 - **0.3.0** (2026-12-05): Four new chips: 2612 FM, 6581, Beeper and Block 25. The KEYGEN page is now the CHIP page: eight register slots (Chip A to H) that change with the chip. Chord arpeggiator (Arp Mode, Arp Order) that plays held notes in turn on one channel, as chips did. New FX page: echo feedback and damping, bit crush, downsample, resonant low-pass. Echo and LED Filter now work on every chip, not only KEYGEN. Clock adds Game 20 and Redstone 10. 16 parameters (40 to 55) and 26 programs (31 to 56) added at the end.
 - **0.2.0** (2026-12-05): New KEYGEN chip. Vibrato, glide, mono, bounce and velocity for every chip. New DIPS page. New console and keygen skin on five pages. 16 parameters (24 to 39) and 13 programs (17 to 29) added at the end.

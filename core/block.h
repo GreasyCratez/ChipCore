@@ -39,6 +39,9 @@ class BlockBank {
         uint32_t phase = 0, inc = 0, mphase = 0, minc = 0, lfsr = 0xBEEFu;
         float hp = 0;
         double hz = 0;
+        float rise = 0;                  // >0: amp climbs to 1 by this much per sample (retrigger of a sounding voice)
+        int pendLane = 0, pendShape = 0; // strike waiting for the next game tick
+        double pendHz = 0;
     };
     Voice v_[4];
     BlockSettings s_;
@@ -49,9 +52,15 @@ class BlockBank {
     static int clampi(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
     float decayFor(double s) const { return float(std::exp(-6.9 / (s * rate_))); }   // s = time to -60 dB
     void start(Voice& v) {
-        v.pending = false; v.on = true; v.phase = v.mphase = 0;
+        // A strike on a voice that is still sounding keeps its phases and amplitude and rises
+        // from where it is over a few ms (no one-sample step); a silent voice starts from zero.
+        const bool was = v.on;
+        if (v.pending) { v.lane = v.pendLane; v.shape = v.pendShape; v.hz = v.pendHz; }
+        v.pending = false; v.on = true;
+        if (!was) v.phase = v.mphase = 0;
         if (v.lane == 2) {
-            v.amp = 1; v.lfsr = 0xBEEFu; v.hp = 0;
+            if (was) { v.rise = float(1. / (.003 * rate_)); } else v.amp = 1;
+            v.lfsr = 0xBEEFu; v.hp = 0;
             static constexpr double len[4] = {.22, .14, .02, .05};
             v.ampMul = decayFor(len[v.shape] * (s_.ring ? .25 + s_.ring * .12 : 1.));
             v.pitch = v.shape == 0 ? 3.f : 1.f; v.pitchMul = decayFor(.03);
@@ -71,7 +80,10 @@ class BlockBank {
         inc *= in.ratio;
         v.minc = uint32_t(inc > 2147483647.0 ? 2147483647.0 : inc);
         const double ring = s_.ring ? .25 * std::pow(1.25, s_.ring) : 1.;
-        v.amp = in.sustain ? 0.f : 1.f;
+        v.rise = 0;
+        if (in.sustain) v.amp = 0.f;
+        else if (was) v.rise = float(1. / (.003 * rate_));
+        else v.amp = 1.f;
         v.ampMul = decayFor(in.decay * ring);
         v.idx = in.index * (s_.tone ? s_.tone / 7.5f : 1.f);
         v.idxMul = decayFor(in.indexDecay * ring);
@@ -92,10 +104,11 @@ public:
         Voice& v = v_[slot];
         v.level = clampi(level, 0, 15) / 15.f;
         if (!trigger) return;                                // one-shots: pitch is fixed at the strike
-        v.lane = lane; v.shape = clampi(shape, 0, 3);
-        v.hz = hz > 0 && std::isfinite(hz) ? hz : 0;
+        v.pendLane = lane; v.pendShape = clampi(shape, 0, 3);
+        v.pendHz = hz > 0 && std::isfinite(hz) ? hz : 0;
         v.held = true;
-        if (s_.tickLock) start(v); else { v.pending = true; v.on = false; }
+        v.pending = true;                                    // a sounding voice rings on until the strike lands
+        if (s_.tickLock) start(v);
     }
     void silence(int slot) {
         if (slot < 0 || slot > 3) return;
@@ -104,6 +117,10 @@ public:
         if (v.lane == 0 && v.shape == 3) v.ampMul = decayFor(.12);   // the flute stops breathing
     }
     bool busy() const { for (const auto& v : v_) if (v.on || v.pending) return true; return false; }
+    static void rise(Voice& v) {
+        if (v.rise > 0.f) { v.amp += v.rise; if (v.amp >= 1.f) { v.amp = 1.f; v.rise = 0.f; } }
+        else v.amp *= v.ampMul;
+    }
     float sample() {
         if (--tickLeft_ <= 0) {                              // game tick: start notes waiting for it
             tickLeft_ = tickLen_;
@@ -126,7 +143,7 @@ public:
                     case 2: y = n; break;
                     default: { const float d = n - v.hp; v.hp = n; y = .5f * d; break; }
                 }
-                v.amp *= v.ampMul;
+                rise(v);
             } else {
                 if (v.breath > 0) {                          // flute: soft attack, held while the key is down
                     if (v.held && v.amp < 1.f) v.amp += .0006f; else if (!v.held) v.amp *= v.ampMul;
@@ -139,7 +156,7 @@ public:
                     v.mphase += v.minc; v.phase += v.inc;
                     const float m = sine_[v.mphase >> 22] * v.idx;
                     y = sine_[(int(v.phase >> 22) + int(m * 163.f)) & (kSine - 1)];
-                    v.amp *= v.ampMul; v.idx *= v.idxMul;
+                    rise(v); v.idx *= v.idxMul;
                 }
             }
             out += y * v.amp * v.level;

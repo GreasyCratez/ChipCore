@@ -13,7 +13,7 @@ Not affiliated with or endorsed by the makers of the original hardware.
 - **Lane** selects the channel type that the keys play. The number of notes depends on the chip and the lane (table below).
 - **Stack: Dual** adds a second chip of the same type. This doubles the number of notes. Dual also scales the level by key velocity.
 - The pitch wheel bends by up to 2 semitones up or down. The sustain pedal (CC 64) holds notes.
-- All 56 controls are saved with the project and the program. All 56 controls are automatable.
+- All 84 controls are saved with the project and the program. All 84 controls are automatable.
 
 Notes per chip and lane (Stack: Single):
 
@@ -140,6 +140,24 @@ A circuit-bend board. The faults work only when **Bend** is up (on). When Bend i
 | 2 | Pins | Low, Mid, High | Low | Selects the data bit for Data Line and the delay of Bus Bleed (1, 3 or 7 samples). |
 | 2 | Bend | Off (down), On (up) | Off | Turns the BENT faults on. |
 
+### 2.7 MACRO and MACRO 2
+
+Macro lanes are the instrument macros of tracker sound drivers. A lane is a list of 8 steps. Every note walks along each lane by itself, one step every **Macro Speed** ticks (the tick rate is the Clock on ARP). A lane that is **Off** does nothing: every program from before 0.4.0 sounds as it did.
+
+MACRO has the **volume** lane (bank 1 and 2) and the **pitch** lane (bank 3 and 4). MACRO 2 has the **shape** lane (bank 1 and 2) and the switches (bank 3).
+
+| Page | Bank | Control | Range | Default | Function |
+|---|---|---|---|---|---|
+| MACRO | 1, 2 | Vol Step 1 to 8 | 0 to 15 | 15 | The level of the note on that step: 15 is the Level on MAIN, 0 is silent. A step in between scales the Level. |
+| MACRO | 3, 4 | Pitch Step 1 to 8 | -24 to 24 st | 0 | Semitones added to the note on that step. It adds to the ARP table and the vibrato. |
+| MACRO 2 | 1, 2 | Shape Step 1 to 8 | 0 to 3 | 1 (#2) | The Shape on that step: the pulse duty on the console and PSG chips, the wave on the Pocket chips, the patch on 2612 FM, and so on. Overrides the Shape on MAIN and the DUTY SEQ register while the lane is on. |
+| MACRO 2 | 3 | Vol Macro, Pitch Macro, Shape Macro | Off, Once, Loop 1 to Loop 8 | Off | Off: the lane does nothing. Once: play steps 1 to 8, then hold step 8. Loop n: after step 8, go back to step n and repeat. |
+| MACRO 2 | 3 | Macro Speed | 1 to 12 ticks | 2 | Ticks for each step. All three lanes use it. |
+
+Every note starts its lanes at step 1. A note struck again restarts them. In Chord mode the chord is one note, so the lanes run once for the chord. The lanes keep running after you let go of a key on the chips that have a release tail.
+
+Programs 57 to 64 use the lanes.
+
 ## 3. Programs
 
 | No. | Name | Chip | Notes |
@@ -200,6 +218,14 @@ A circuit-bend board. The faults work only when **Bend** is up (on). When Bend i
 | 54 | Buzzer Bass | 3-8910 | Buzzer bass, mono. |
 | 55 | Pocket Swell | Pocket DMG | Hardware envelope swell. |
 | 56 | Crushed Cart | 2A03 NTSC | Crush, downsample, filter and echo. |
+| 57 | Pluck Macro | 2A03 NTSC | Volume lane steps down to silence: a pluck. |
+| 58 | Laser Drop | 2A03 NTSC | Pitch lane falls 18 semitones, volume lane fades. |
+| 59 | Duty Sweep | 2A03 NTSC | Shape lane loops 12.5 % to 75 % and back. |
+| 60 | Wah Bass | Pocket DMG | Shape lane loop, mono. |
+| 61 | Chip Arp Macro | 3-8910 | A one-key arpeggio from the pitch lane (0, 4, 7, 12). |
+| 62 | Siren Loop | 76489 | Pitch lane loops up and down. |
+| 63 | Gated Pulse | 2A03 NTSC | Volume lane gates the note on and off. |
+| 64 | Tremolo Lead | Pocket DMG | Volume lane tremolo with vibrato. |
 
 ## 4. Procedures
 
@@ -245,7 +271,14 @@ A circuit-bend board. The faults work only when **Bend** is up (on). When Bend i
 2. On CHIP, set Pulse Width to 4, Cutoff to 6 and Resonance to 9.
 3. Set Attack to 0, Decay to 6 and Sustain to 4 for a pluck.
 
-### 4.7 Add BENT faults
+### 4.7 Draw a pluck with a volume lane
+
+1. On MAIN, set Chip to 2A03 NTSC.
+2. On MACRO 2, set Vol Macro to Once and Macro Speed to 2.
+3. On MACRO, set Vol Step 1 to 15, then lower each step to the right down to 0.
+4. Play a key. The note falls away over 16 ticks. Set Vol Macro to Loop 1 for a repeating tremolo instead.
+
+### 4.8 Add BENT faults
 
 1. Go to the BENT page.
 2. Set Bend to up (on).
@@ -256,6 +289,7 @@ A circuit-bend board. The faults work only when **Bend** is up (on). When Bend i
 
 - The console, PSG, FM, 6581 and beeper models are register-driven musical models. They are not cycle-accurate emulators of the full machines. The 6581 filter is a clean digital filter, not a model of the analogue chip.
 - KEYGEN is an original engine. It does not load or play tracker modules. Block 25 is an original model of the note-block sound; it uses no game sounds.
+- Macro lanes have 8 steps, one speed for all three lanes and no release step: a lane keeps going until the note ends. The shape lane has 4 values.
 - The 2A03 sample channel (DMC), sound expansion chips and multitimbral parts are not in this version. 2612 FM has 4 patches (Shape) to edit with the CHIP registers; it does not load FM patch files.
 - The CHIP registers are shared by all chips. When you change the chip, the eight values stay and mean something else.
 - The wave RAM images are fixed. You cannot edit them on the MPC.

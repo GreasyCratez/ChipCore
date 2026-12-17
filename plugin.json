@@ -1,7 +1,7 @@
 {
   "name": "ChipCore",
   "manufacturer": "GreasyCratez",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "format": "vst2",
   "kind": "instrument",
   "uid": "Gxbf",
@@ -10,7 +10,7 @@
   "category": "Synth",
   "file32": "VST/chipcore-arm32.so",
   "file64": "VST/chipcore-arm64.so",
-  "description": "Eleven clocked sound chips (console, handheld, PSG, FM, home-computer, one-bit beeper, block game and a keygen tracker synth), with physical channel limits, per-chip registers, a console-style chord arpeggiator, an FX bus, DIP switches and a circuit-bent register driver.",
+  "description": "Eleven clocked sound chips (console, handheld, PSG, FM, home-computer, one-bit beeper, block game and a keygen tracker synth), with physical channel limits, per-chip registers, a console-style chord arpeggiator, three 8-step macro lanes (volume, pitch, shape), an FX bus, DIP switches and a circuit-bent register driver.",
   "author": "GreasyCratez",
   "url": "https://github.com/GreasyCratez",
   "license": "MIT"
