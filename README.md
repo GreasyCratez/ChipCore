@@ -76,6 +76,10 @@ From [tested.json](tested.json):
 |---|---|---|---|
 | 0.2.0 | MPC Key 61 | 3.10.1.12 | 2026-12-05 |
 | 0.3.0 | MPC Key 61 | 3.10.1.12 | 2026-12-06 |
+| 0.3.2 | MPC Key 61 | 3.10.1.12 | 2026-12-14 |
+| 0.4.0 | MPC Key 61 | 3.11.0.12 | 2026-12-17 |
+
+0.4.1 only adds the Sounds mode tile and Track Edit icon to 0.4.0, which was tested on the MPC Key 61; 0.4.1 itself has not been on an MPC.
 
 The 64-bit library was tested on a computer only (SDK validator and host simulator). CPU use on the MPC was not measured.
 
@@ -100,6 +104,7 @@ MIT, Copyright (c) 2026 GreasyCratez ([LICENSE](LICENSE)). Some chip units adapt
 
 ## Changes
 
+- **0.4.1** (2026-12-21): Sounds mode tile and Track Edit icon added. Sound, parameters and Q-Links unchanged. Tested as 0.4.0 on the MPC Key 61 (2026-12-17).
 - **0.4.0** (2026-12-14): Macro lanes. Two new pages, MACRO and MACRO 2: three 8-step lanes (volume, pitch, shape) that every note plays by itself, one step every Macro Speed ticks, each with Off, Once or Loop 1 to 8. Off by default, so older programs sound the same. 28 parameters (56 to 83) and 8 programs (57 to 64) added at the end. Tested on the MPC Key 61 (2026-12-17).
 - **0.3.3** (2026-12-14): Hitting the same note again hard no longer pops: a key that is still sounding keeps its phase, envelope and chip state (and the output is bridged over about half a millisecond), where before it restarted from zero in one sample. The KEYGEN programs 17 to 29 (Serial Valid to Bad Checksum, including Copper Bars) sat about 4.5 dB to the left because the Wide matrix puts the first channel's note left; each is now tilted to the centre (measured per program, kept spread). Parameters, order and sound design unchanged.
 - **0.3.2** (2026-12-12): picking a preset in the MPC's PRESET menu now moves the knobs on the screen to the preset's values. Before, the sound changed but the knobs kept showing the old settings. Sound and parameters unchanged.
