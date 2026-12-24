@@ -30,7 +30,7 @@ int main(int argc,char** argv) {
 #endif
     check(handle&&entry,"load entry");
     auto* a=entry(host);
-    check(a&&a->numParams==kParamCount&&a->numPrograms==kProgramCount,"shared patch schema");
+    check(a&&a->numParams>=kParamCount&&a->numPrograms==kProgramCount,"shared patch schema");
     auto dispatch=[&](int op,int ix=0,VstIntPtr v=0,void* data=nullptr,float f=0) {
         return a->dispatcher(a,op,ix,v,data,f);
     };

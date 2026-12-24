@@ -3,18 +3,26 @@
   "qlinkGroups": "rows",
   "pages": [
     {
-      "name": "MAIN",
+      "name": "PLAY",
       "controls": [
+        {
+          "param": "Chip",
+          "widget": "knob"
+        },
+        {
+          "param": "Lane",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape",
+          "widget": "knob"
+        },
         {
           "param": "Volume",
           "widget": "knob"
         },
         {
           "param": "Level",
-          "widget": "knob"
-        },
-        {
-          "param": "Shape",
           "widget": "knob"
         },
         {
@@ -26,75 +34,24 @@
           "widget": "knob"
         },
         {
-          "param": "Chip",
-          "widget": "knob"
-        },
-        {
-          "param": "Lane",
-          "widget": "switch"
-        },
-        {
           "param": "Stack",
           "widget": "switch"
-        }
-      ]
-    },
-    {
-      "name": "ARP",
-      "controls": [
-        {
-          "param": "Step 1",
-          "widget": "fader",
-          "polarity": "bipolar"
         },
         {
-          "param": "Step 2",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Step 3",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Step 4",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Length",
-          "widget": "knob"
-        },
-        {
-          "param": "Ticks",
-          "widget": "knob"
-        },
-        {
-          "param": "Clock",
-          "widget": "knob",
-          "overlay": "menu"
-        },
-        {
-          "param": "Run",
+          "param": "Velocity",
           "widget": "switch"
         },
         {
-          "param": "Arp Mode",
+          "param": "Mono",
           "widget": "switch"
         },
         {
-          "param": "Arp Order",
-          "widget": "knob",
-          "overlay": "menu"
+          "param": "Glide",
+          "widget": "switch"
         },
         {
-          "param": "Vibrato",
-          "widget": "knob"
-        },
-        {
-          "param": "Vib Speed",
-          "widget": "knob"
+          "param": "Bounce",
+          "widget": "switch"
         }
       ]
     },
@@ -103,43 +60,35 @@
       "controls": [
         {
           "param": "Chip A",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip B",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip C",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip D",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip E",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip F",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip G",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Chip H",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "Serial",
@@ -155,6 +104,181 @@
         },
         {
           "param": "Sweep Time",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "ARP",
+      "controls": [
+        {
+          "param": "Step 1",
+          "widget": "knob"
+        },
+        {
+          "param": "Step 2",
+          "widget": "knob"
+        },
+        {
+          "param": "Step 3",
+          "widget": "knob"
+        },
+        {
+          "param": "Step 4",
+          "widget": "knob"
+        },
+        {
+          "param": "Length",
+          "widget": "knob"
+        },
+        {
+          "param": "Ticks",
+          "widget": "knob"
+        },
+        {
+          "param": "Clock",
+          "widget": "knob"
+        },
+        {
+          "param": "Run",
+          "widget": "switch"
+        },
+        {
+          "param": "Arp Mode",
+          "widget": "knob"
+        },
+        {
+          "param": "Arp Order",
+          "widget": "knob"
+        },
+        {
+          "param": "Vibrato",
+          "widget": "knob"
+        },
+        {
+          "param": "Vib Speed",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "MACRO",
+      "controls": [
+        {
+          "param": "Vol Step 1",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 2",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 3",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 4",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 5",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 6",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 7",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Step 8",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 1",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 2",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 3",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 4",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 5",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 6",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 7",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Step 8",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "MACRO 2",
+      "controls": [
+        {
+          "param": "Shape Step 1",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 2",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 3",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 4",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 5",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 6",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 7",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Step 8",
+          "widget": "knob"
+        },
+        {
+          "param": "Vol Macro",
+          "widget": "knob"
+        },
+        {
+          "param": "Pitch Macro",
+          "widget": "knob"
+        },
+        {
+          "param": "Shape Macro",
+          "widget": "knob"
+        },
+        {
+          "param": "Macro Speed",
           "widget": "knob"
         }
       ]
@@ -193,27 +317,6 @@
         {
           "param": "Resonance",
           "widget": "knob"
-        }
-      ]
-    },
-    {
-      "name": "DIPS",
-      "controls": [
-        {
-          "param": "Velocity",
-          "widget": "switch"
-        },
-        {
-          "param": "Mono",
-          "widget": "switch"
-        },
-        {
-          "param": "Glide",
-          "widget": "switch"
-        },
-        {
-          "param": "Bounce",
-          "widget": "switch"
         },
         {
           "param": "Key Sync",
@@ -262,141 +365,11 @@
         },
         {
           "param": "Pins",
-          "widget": "switch"
+          "widget": "knob"
         },
         {
           "param": "Bend",
           "widget": "switch"
-        }
-      ]
-    },
-    {
-      "name": "MACRO",
-      "controls": [
-        {
-          "param": "Vol Step 1",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 2",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 3",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 4",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 5",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 6",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 7",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Step 8",
-          "widget": "fader"
-        },
-        {
-          "param": "Pitch Step 1",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 2",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 3",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 4",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 5",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 6",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 7",
-          "widget": "fader",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Pitch Step 8",
-          "widget": "fader",
-          "polarity": "bipolar"
-        }
-      ]
-    },
-    {
-      "name": "MACRO 2",
-      "controls": [
-        {
-          "param": "Shape Step 1",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 2",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 3",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 4",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 5",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 6",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 7",
-          "widget": "fader"
-        },
-        {
-          "param": "Shape Step 8",
-          "widget": "fader"
-        },
-        {
-          "param": "Vol Macro",
-          "widget": "knob"
-        },
-        {
-          "param": "Pitch Macro",
-          "widget": "knob"
-        },
-        {
-          "param": "Shape Macro",
-          "widget": "knob"
-        },
-        {
-          "param": "Macro Speed",
-          "widget": "knob"
         }
       ]
     }

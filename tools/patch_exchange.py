@@ -100,6 +100,9 @@ class Xpl:
     values: dict
 
 
+SCREEN = ("ui_arp", "ui_vol", "ui_pitch", "ui_shape", "ui_help")      # src/ChipCore.cpp, after the 84 controls
+
+
 def read_xpl(data, params):
     require(0 < len(data) <= LIMIT and b"\0" not in data, "expected bounded UTF-8 XPL")
     parser = expat.ParserCreate("UTF-8")
@@ -150,7 +153,8 @@ def read_xpl(data, params):
     require(base64.b64encode(chunk) == encoded, "noncanonical state64 base64")
     require(len(chunk) >= 16 and chunk[:4] == b"MPCP", "invalid MPCP header")
     version, count = struct.unpack_from("<II", chunk, 4)
-    require(version in (1, 2) and count == len(params), "unsupported MPCP version or parameter count")
+    require(version in (1, 2) and count in (len(params), len(params)+len(SCREEN)),
+            "unsupported MPCP version or parameter count")
     slots, values, pos = {}, {}, 12
     for _ in range(count):
         require(pos < len(chunk), "truncated MPCP record")
@@ -159,6 +163,9 @@ def read_xpl(data, params):
         require(n and pos+n+4*version <= len(chunk), "invalid MPCP ID/value length")
         key = chunk[pos:pos+n].decode("ascii")
         pos += n
+        if key in SCREEN and count > len(params):       # 0.5.0's step lights and help line: pictures, not the patch
+            pos += 4*version
+            continue
         require(key in params and key not in slots, f"unknown or duplicate MPCP ID {key!r}")
         p, slots[key] = params[key], pos
         plain, = struct.unpack_from("<f", chunk, pos)

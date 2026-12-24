@@ -480,6 +480,22 @@ class Instrument {
         else mute(i);
     }
 public:
+    // What the screen's moving lights show: the steps the newest sounding note is on, 1-based, 0 = dark.
+    // Read only: nothing here touches the sound.
+    struct Lights { int arp=0,vol=0,pitch=0,shape=0; };
+    Lights lights() const {
+        int best=-1;
+        for(int i=0;i<4*banks;++i)
+            if(keys[i].note>=0 && (best<0||keys[i].age>keys[best].age)) best=i;
+        Lights out;
+        if(best<0) return out;
+        const Key& k=keys[best];
+        if(pi(Run)) out.arp=chordMode()?(best==chordSlot?chordPos%4+1:0):k.row%std::max(1,pi(Length))+1;
+        out.vol=macroStep(k,pi(VolMode))+1;
+        out.pitch=macroStep(k,pi(PitchMode))+1;
+        out.shape=macroStep(k,pi(ShapeMode))+1;
+        return out;
+    }
     void prepare(double sr) {
         rate=std::isfinite(sr)&&sr>=22050&&sr<=192000?sr:44100.;
         for(int i=0;i<176;++i) hz[i]=440.*std::exp2((i-24-69)/12.);

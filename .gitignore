@@ -12,3 +12,7 @@ desktop.ini
 
 # Local working notes (history, research, planning): not published
 notes-local/
+
+# Internal working notes (market research, design proposal): not published
+docs/market-comparison.md
+docs/ui-proposal/

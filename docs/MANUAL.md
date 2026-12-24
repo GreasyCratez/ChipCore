@@ -1,8 +1,8 @@
-# ChipCore manual (0.3.0)
+# ChipCore manual (0.5.0)
 
 ChipCore is an MPC instrument with eleven sound-chip models: console, handheld and home-computer chips, a 1-bit speaker, the note blocks of a block-building game, and KEYGEN, an original four-channel tracker synth. A tracker-style driver plays all eleven.
 
-**The idea in one paragraph.** Old game music was made by chips with hard limits: three or four channels, a few fixed waveforms, volume in 16 steps, a program that changed the chip's settings ("registers") 50 or 60 times a second. ChipCore keeps those limits. Choose the chip on MAIN. The CHIP page shows that chip's registers. ARP plays chords the way the chips did. FX and BENT colour the result.
+**The idea in one paragraph.** Old game music was made by chips with hard limits: three or four channels, a few fixed waveforms, volume in 16 steps, a program that changed the chip's settings ("registers") 50 or 60 times a second. ChipCore keeps those limits. Choose the chip on PLAY. The CHIP page shows that chip's registers. ARP plays chords the way the chips did. FX and BENT colour the result.
 
 Not affiliated with or endorsed by the makers of the original hardware.
 
@@ -13,6 +13,7 @@ Not affiliated with or endorsed by the makers of the original hardware.
 - **Lane** selects the channel type that the keys play. The number of notes depends on the chip and the lane (table below).
 - **Stack: Dual** adds a second chip of the same type. This doubles the number of notes. Dual also scales the level by key velocity.
 - The pitch wheel bends by up to 2 semitones up or down. The sustain pedal (CC 64) holds notes.
+- The names below are the control names; the screen uses shorter ones (section 2).
 - All 84 controls are saved with the project and the program. All 84 controls are automatable.
 
 Notes per chip and lane (Stack: Single):
@@ -33,44 +34,37 @@ On KEYGEN, the Noise lane of the 6581, Beeper and Block 25, drum hits play to th
 
 ## 2. Pages and controls
 
-Each page has two Q-Link banks. Bank 1 is the top row and bank 2 is the bottom row, left to right (`RowTopDown`).
+Six function keys: **PLAY, CHIP, ARP, MACRO, FX, BENT**. Push MACRO again for its second page, **MACRO 2**. On every page the four controls across a row are one Q-Link row, left to right (`RowTopDown`); the small Q1, Q2... labels show which row. The top row is Q-Links 13 to 16 on MPCs with 16 Q-Links.
 
-### 2.1 MAIN
+- The line under the page title says what the control you are turning does.
+- A strip of **tape** on a control means that it does nothing right now, and says why ("NOT THIS VOICE", "NEEDS ECHO", "SET ON MACRO 2"). You can still turn it, and its value is kept.
+- On ARP and MACRO, the title of the step that is playing lights up.
+- The screen uses short, plain names. The MPC's own lists (automation, Q-Link edit) use the control names of the older versions, so nothing changes in your projects.
 
-The console page. The screen on the left is the chip menu. Touch a line to select the chip.
+### 2.1 PLAY
 
-| Bank | Control | Range | Default | Function |
-|---|---|---|---|---|
-| 1 | Volume | 0 to 100 % | 75 % | Output level of the instrument. It does not change the chip registers. |
-| 1 | Level | 0 to 15 | 13 | The chip volume register for each note. |
-| 1 | Shape | 0 to 3 (#1 to #4 on the screen) | 1 (#2) | Selects one of four chip settings: pulse duty (Tone), wave RAM image (Pocket Color), envelope shape (3-8910 Color), long or short noise (Noise). On KEYGEN: triangle, saw, pulse, metal; drums: kick, snare, hat, zap. On 2612 FM: bass, lead, e.piano, brass. On 6581: triangle, saw, pulse, noise (Color: tri+saw, pulse+saw, pulse+tri, ring). On Block 25: harp, bass, bells, flute. On every drum lane: kick, snare, hat, and a fourth drum. |
-| 1 | Decay | Off, 1 to 8 | Off | Off holds the level. 1 to 8: the level drops by 1 every 1 to 8 ticks. The note stops at level 0. |
-| 2 | Noise Rate | 0 to 15 | 5 | The noise divider of the chip. Higher values give a lower noise pitch. On KEYGEN drums, it makes the tail longer. |
-| 2 | Chip | 2A03 NTSC, 2A07 PAL, Pocket DMG, Pocket CGB, 3-8910, 76489, KEYGEN, 2612 FM, 6581, Beeper, Block 25 | 2A03 NTSC | Selects the chip. A change stops all notes. |
-| 2 | Lane | Tone, Color, Noise | Tone | Selects the channel type that the keys play (table in section 1). A change stops all notes. |
-| 2 | Stack | Single, Dual | Single | Dual adds a second chip of the same type. A change stops all notes. |
+Pick a machine from the shelf of cartridges (touch one, or turn MACHINE), then a voice and a shape. The line under the shelf shows how many notes you can hold and what the voice is good for.
 
-### 2.2 ARP
+| Row | On screen | Control name | Range | Default | Function |
+|---|---|---|---|---|---|
+| 1 | MACHINE | Chip | 2A03 NTSC, 2A07 PAL, Pocket DMG, Pocket CGB, 3-8910, 76489, KEYGEN, 2612 FM, 6581, Beeper, Block 25 | 2A03 NTSC | Selects the chip. A change stops all notes. |
+| 1 | VOICE | Lane | Tone, Color, Noise | Tone | Selects the channel type that the keys play (table in section 1). A change stops all notes. |
+| 1 | SHAPE | Shape | 0 to 3 (#1 to #4 on the screen) | 1 (#2) | Selects one of four chip settings: pulse duty (Tone), wave RAM image (Pocket Color), envelope shape (3-8910 Color), long or short noise (Noise). On KEYGEN: triangle, saw, pulse, metal; drums: kick, snare, hat, zap. On 2612 FM: bass, lead, e.piano, brass. On 6581: triangle, saw, pulse, noise (Color: tri+saw, pulse+saw, pulse+tri, ring). On Block 25: harp, bass, bells, flute. On every drum lane: kick, snare, hat, and a fourth drum. |
+| 1 | VOLUME | Volume | 0 to 100 % | 75 % | Output level of the instrument. It does not change the chip registers. |
+| 2 | LEVEL | Level | 0 to 15 | 13 | The chip volume register for each note. |
+| 2 | FADE | Decay | Off, 1 to 8 | Off | Off holds the level. 1 to 8: the level drops by 1 every 1 to 8 ticks. The note stops at level 0. |
+| 2 | NOISE PITCH | Noise Rate | 0 to 15 | 5 | The noise divider of the chip. Higher values give a lower noise pitch. On KEYGEN drums, it makes the tail longer. |
+| 2 | CHIPS | Stack | Single, Dual | Single | Dual adds a second chip of the same type. A change stops all notes. |
+| 3 | VELOCITY | Velocity | Off, On | Off | On: key velocity scales the level. All chips. |
+| 3 | MONO | Mono | Off, On | Off | On: the instrument uses one channel only. All chips. |
+| 3 | GLIDE | Glide | Off, On | Off | On: each note slides from the last note at 0.5 semitone for each tick. With Mono on, notes play legato. All chips. |
+| 3 | BOUNCE | Bounce | Off, On | Off | On: the table plays 0 1 2 3 2 1 and repeats, not 0 1 2 3. All chips. |
 
-A 4-step pitch table (bank 1), the replay clock (bank 2), and the chord arpeggiator with vibrato (bank 3).
+The screen shows the voice and the shape by name for the selected machine (PULSE, TRIANGLE, NOISE; 12%, 25%...). FADE shows HOLD for Off, then FAST (1) to SLOW (8).
 
-| Bank | Control | Range | Default | Function |
-|---|---|---|---|---|
-| 1 | Step 1 to Step 4 | -24 to +24 semitones | 0, +3, +7, +12 | The pitch offset of each row (Table mode). |
-| 2 | Length | 1 to 4 rows | 4 | The number of rows that the table plays. |
-| 2 | Ticks | 1 to 24 | 3 | The number of ticks for each row or chord note. |
-| 2 | Clock | PAL 50, NTSC 60, Host x24, Fast 100, Game 20, Redstone 10 | PAL 50 | The tick rate: 50 Hz, 60 Hz, 24 ticks for each beat of the MPC tempo, 100 Hz, 20 Hz (a game tick) or 10 Hz. All tick-based controls use it. |
-| 2 | Run | Off, On | Off | On: the arpeggiator plays (Table or Chord). Off: each note plays its own pitch. |
-| 3 | Arp Mode | Table, Chord, Chord 2 Oct, Chord 3 Oct | Table | Table: each note plays the pitch table. Chord: the held keys take turns on one channel, one per row, as chips did it when they had too few channels for a chord. 2 Oct and 3 Oct add the chord one and two octaves up. |
-| 3 | Arp Order | Up, Down, Up/Down, Played, Random | Up | The order of the rows or chord notes. Played: the order of the keys. In Table mode, Up/Down is the same as the Bounce DIP. |
-| 3 | Vibrato | 0 to 15 | 0 | Vibrato depth in steps of 1/8 semitone. 0 is off. The vibrato fades in over 8 ticks. |
-| 3 | Vib Speed | 1 to 15 | 6 | Vibrato speed, as in a tracker. |
+### 2.2 CHIP
 
-In Chord mode, a change of Arp Mode, or of Run while a chord plays, stops the chord.
-
-### 2.3 CHIP
-
-The register editor. Chip A to Chip H (Q-Link banks 1 and 2) are eight slots, 16 steps each. Their meaning changes with the chip: the page shows the name of each register, a hint and the value. A slot that a chip does not have shows NO REGISTER and does nothing. At 0 every register leaves the chip as it was in 0.2.0. The values are shared by all chips: they are not stored per chip.
+The registers of the selected machine. Chip A to Chip H (rows 1 and 2) are eight sliders with 16 steps each. Their names and values change with the machine. EMPTY SOCKET means that the chip has no such register. At 0 every register leaves the chip as it was in 0.2.0. The values are shared by all chips: they are not stored per chip. Below, touch one of the three voices to play it.
 
 | Chip | A | B | C | D | E | F | G | H |
 |---|---|---|---|---|---|---|---|---|
@@ -86,77 +80,84 @@ The register editor. Chip A to Chip H (Q-Link banks 1 and 2) are eight slots, 16
 
 On 2612 FM, 0 (PATCH) keeps the value of the Shape patch.
 
-On KEYGEN, the top row of the screen shows the KEYGEN controls of 0.2.0. They are on Q-Link bank 3:
+On KEYGEN, the lower part of the screen shows its four extra controls instead of the voices (row 3):
 
-| Bank | Control | Range | Default | Function |
-|---|---|---|---|---|
-| 3 | Serial | 0 to 255 | 0 | 0: no performance list. 1 to 255: a performance list for the first ticks of each note (noise attacks, octave blips, fifth flutters). Each number gives a different list. The same number always gives the same list. |
-| 3 | PWM Depth | 0 to 100 % | 40 % | The depth of the pulse-width sweep. |
-| 3 | Filter Sweep | 0 to 100 % | 30 % | The depth of the low-pass sweep on the wave table. |
-| 3 | Sweep Time | 1 to 32 ticks | 8 | The time of one half sweep. The filter sweep is 1.5 times slower than the PWM sweep. |
+| Row | On screen | Control name | Range | Default | Function |
+|---|---|---|---|---|---|
+| 3 | SERIAL | Serial | 0 to 255 | 0 | 0: no performance list. 1 to 255: a performance list for the first ticks of each note (noise attacks, octave blips, fifth flutters). Each number gives a different list. The same number always gives the same list. |
+| 3 | PWM DEPTH | PWM Depth | 0 to 100 % | 40 % | The depth of the pulse-width sweep. |
+| 3 | FILTER SWEEP | Filter Sweep | 0 to 100 % | 30 % | The depth of the low-pass sweep on the wave table. |
+| 3 | SWEEP TIME | Sweep Time | 1 to 32 ticks | 8 | The time of one half sweep. The filter sweep is 1.5 times slower than the PWM sweep. |
 
-### 2.4 FX
+### 2.3 ARP
 
-The effects bus, after every chip: downsample, bit crush, a resonant low-pass filter, then the echo. With all FX at their defaults the bus is off.
+A 4-step pitch table (row 1), its length, speed and clock (row 2), and the chord arpeggiator with vibrato (row 3). The picture shows the four steps as platforms; the chip jumps to the one that plays.
 
-| Bank | Control | Range | Default | Function |
-|---|---|---|---|---|
-| 1 | Echo | 0 to 100 % | 0 % | The level of the echo. |
-| 1 | Echo Ticks | 1 to 16 ticks | 3 | The echo time, in ticks of the Clock. |
-| 1 | Echo Fdbk | 0 to 100 % | 0 (auto) | The echo repeats. 0: the repeats follow Echo, as in 0.2.0. |
-| 1 | Echo Damp | 0 to 100 % | 0 % | Each repeat is darker. |
-| 2 | Crush | 0 to 15 | 0 (off) | Removes DAC bits. 15 leaves 1 bit. |
-| 2 | Downsample | 0 to 15 | 0 (off) | Holds each sample for more samples: a slower DAC clock. |
-| 2 | Cutoff | 0 to 100 % | 100 % (open) | A 12 dB low-pass filter, 40 Hz to 18 kHz. |
-| 2 | Resonance | 0 to 100 % | 0 % | The filter peak. |
+| Row | On screen | Control name | Range | Default | Function |
+|---|---|---|---|---|---|
+| 1 | STEP 1 to 4 | Step 1 to Step 4 | -24 to +24 semitones | 0, +3, +7, +12 | The pitch offset of each row (Table mode). |
+| 2 | LENGTH | Length | 1 to 4 rows | 4 | The number of rows that the table plays. |
+| 2 | SPEED | Ticks | 1 to 24 | 3 | The number of ticks for each row or chord note. |
+| 2 | CLOCK | Clock | PAL 50, NTSC 60, Host x24, Fast 100, Game 20, Redstone 10 | PAL 50 | The tick rate: 50 Hz, 60 Hz, 24 ticks for each beat of the MPC tempo, 100 Hz, 20 Hz (a game tick) or 10 Hz. All tick-based controls use it. |
+| 2 | RUN | Run | Off, On | Off | On: the arpeggiator plays (Table or Chord). Off: each note plays its own pitch. |
+| 3 | PLAYS | Arp Mode | Table, Chord, Chord 2 Oct, Chord 3 Oct | Table | Table: each note plays the pitch table. Chord: the held keys take turns on one channel, one per row, as chips did it when they had too few channels for a chord. 2 Oct and 3 Oct add the chord one and two octaves up. |
+| 3 | ORDER | Arp Order | Up, Down, Up/Down, Played, Random | Up | The order of the rows or chord notes. Played: the order of the keys. In Table mode, Up/Down is the same as the Bounce switch. |
+| 3 | VIBRATO | Vibrato | 0 to 15 | 0 | Vibrato depth in steps of 1/8 semitone. 0 is off. The vibrato fades in over 8 ticks. |
+| 3 | VIB SPEED | Vib Speed | 1 to 15 | 6 | Vibrato speed, as in a tracker. |
 
-### 2.5 DIPS
+In Chord mode, a change of Arp Mode, or of Run while a chord plays, stops the chord.
 
-Two DIP switch blocks. Up is on. The operator sheet on the right gives the off and on settings.
-
-| Bank | Control | Default | Function when on |
-|---|---|---|---|
-| 1 (DSW1) | Velocity | Off | Key velocity scales the level. All chips. |
-| 1 (DSW1) | Mono | Off | The instrument uses one channel only. All chips. |
-| 1 (DSW1) | Glide | Off | Each note slides from the last note at 0.5 semitone for each tick. With Mono on, notes play legato. All chips. |
-| 1 (DSW1) | Bounce | Off | The table plays 0 1 2 3 2 1 and repeats, not 0 1 2 3. All chips. |
-| 2 (DSW2) | Key Sync | On | The KEYGEN sweeps start again on each note. Off: the sweeps run free. |
-| 2 (DSW2) | LED Filter | Off | A 2-pole 3.3 kHz low-pass filter on the FX bus (all chips). |
-| 2 (DSW2) | Wide | On | The KEYGEN channels pan left, right, right, left at 100 / 60. Off: centre (mono). |
-| 2 (DSW2) | Echo Pong | On | The echo moves from left to right (all chips). Off: the echo repeats on each side. |
-
-### 2.6 BENT
-
-A circuit-bend board. The faults work only when **Bend** is up (on). When Bend is down, the output is the same as the stock instrument, bit for bit.
-
-| Bank | Control | Range | Default | Function |
-|---|---|---|---|---|
-| 1 | Clock Lift | 0 to 100 % | 0 % | Slows the chip clock. The pitch goes down (up to 2 octaves at 100 %). |
-| 1 | Data Line | 0 to 100 % | 0 % | The chance that a level bit is grounded on each tick. On KEYGEN it also flips bits in the wave RAM. |
-| 1 | Row Short | 0 to 100 % | 0 % | The chance that the table jumps to a different row. |
-| 1 | Tick Drag | 0 to 100 % | 0 % | Slows the tick rate (up to 75 % slower). |
-| 2 | Gate Tear | 0 to 100 % | 0 % | The chance that a tick is muted. |
-| 2 | Bus Bleed | 0 to 100 % | 0 % | Mixes an inverted, delayed copy of the output back into the output. |
-| 2 | Pins | Low, Mid, High | Low | Selects the data bit for Data Line and the delay of Bus Bleed (1, 3 or 7 samples). |
-| 2 | Bend | Off (down), On (up) | Off | Turns the BENT faults on. |
-
-### 2.7 MACRO and MACRO 2
+### 2.4 MACRO and MACRO 2
 
 Macro lanes are the instrument macros of tracker sound drivers. A lane is a list of 8 steps. Every note walks along each lane by itself, one step every **Macro Speed** ticks (the tick rate is the Clock on ARP). A lane that is **Off** does nothing: every program from before 0.4.0 sounds as it did.
 
-MACRO has the **volume** lane (bank 1 and 2) and the **pitch** lane (bank 3 and 4). MACRO 2 has the **shape** lane (bank 1 and 2) and the switches (bank 3).
+MACRO has the **volume** lane (rows 1 and 2) and the **pitch** lane (rows 3 and 4). MACRO 2 has the **shape** lane (rows 1 and 2) and the lane switches (row 3). Touch the label above a lane to wake it (Loop 1) or to put it to sleep (Off).
 
-| Page | Bank | Control | Range | Default | Function |
+| Page | Row | Control | Range | Default | Function |
 |---|---|---|---|---|---|
-| MACRO | 1, 2 | Vol Step 1 to 8 | 0 to 15 | 15 | The level of the note on that step: 15 is the Level on MAIN, 0 is silent. A step in between scales the Level. |
+| MACRO | 1, 2 | Vol Step 1 to 8 | 0 to 15 | 15 | The level of the note on that step: 15 is the Level on PLAY, 0 is silent. A step in between scales the Level. |
 | MACRO | 3, 4 | Pitch Step 1 to 8 | -24 to 24 st | 0 | Semitones added to the note on that step. It adds to the ARP table and the vibrato. |
-| MACRO 2 | 1, 2 | Shape Step 1 to 8 | 0 to 3 | 1 (#2) | The Shape on that step: the pulse duty on the console and PSG chips, the wave on the Pocket chips, the patch on 2612 FM, and so on. Overrides the Shape on MAIN and the DUTY SEQ register while the lane is on. |
+| MACRO 2 | 1, 2 | Shape Step 1 to 8 | 0 to 3 | 1 (#2) | The Shape on that step: the pulse duty on the console and PSG chips, the wave on the Pocket chips, the patch on 2612 FM, and so on. Overrides the Shape on PLAY and the DUTY SEQ register while the lane is on. |
 | MACRO 2 | 3 | Vol Macro, Pitch Macro, Shape Macro | Off, Once, Loop 1 to Loop 8 | Off | Off: the lane does nothing. Once: play steps 1 to 8, then hold step 8. Loop n: after step 8, go back to step n and repeat. |
 | MACRO 2 | 3 | Macro Speed | 1 to 12 ticks | 2 | Ticks for each step. All three lanes use it. |
 
 Every note starts its lanes at step 1. A note struck again restarts them. In Chord mode the chord is one note, so the lanes run once for the chord. The lanes keep running after you let go of a key on the chips that have a release tail.
 
 Programs 57 to 64 use the lanes.
+
+### 2.5 FX
+
+The effects bus, after every chip: downsample, bit crush, a resonant low-pass filter, then the echo. With all FX at their defaults the bus is off.
+
+| Row | On screen | Control name | Range | Default | Function |
+|---|---|---|---|---|---|
+| 1 | ECHO | Echo | 0 to 100 % | 0 % | The level of the echo. |
+| 1 | TIME | Echo Ticks | 1 to 16 ticks | 3 | The echo time, in ticks of the Clock. |
+| 1 | REPEATS | Echo Fdbk | 0 to 100 % | 0 (auto) | The echo repeats. 0: the repeats follow Echo, as in 0.2.0. |
+| 1 | DARKEN | Echo Damp | 0 to 100 % | 0 % | Each repeat is darker. |
+| 2 | CRUSH | Crush | 0 to 15 | 0 (off) | Removes DAC bits. 15 leaves 1 bit. |
+| 2 | SLOW | Downsample | 0 to 15 | 0 (off) | Holds each sample for more samples: a slower DAC clock. |
+| 2 | CUTOFF | Cutoff | 0 to 100 % | 100 % (open) | A 12 dB low-pass filter, 40 Hz to 18 kHz. |
+| 2 | RESO | Resonance | 0 to 100 % | 0 % | The filter peak. |
+| 3 | KEY SYNC | Key Sync | Off, On | On | On: the KEYGEN sweeps start again on each note. Off: the sweeps run free. |
+| 3 | LED FILTER | LED Filter | Off, On | Off | On: a 2-pole 3.3 kHz low-pass filter on the FX bus (all chips). |
+| 3 | WIDE | Wide | Off, On | On | On: the KEYGEN channels pan left, right, right, left at 100 / 60. Off: centre (mono). |
+| 3 | ECHO PONG | Echo Pong | Off, On | On | On: the echo moves from left to right (all chips). Off: the echo repeats on each side. |
+
+### 2.6 BENT
+
+A circuit-bend board. The faults work only when **BEND** is up (on). When it is down, the output is the same as the stock instrument, bit for bit. A wire lights up when its fault is above 0.
+
+| Row | On screen | Control name | Range | Default | Function |
+|---|---|---|---|---|---|
+| 1 | CLOCK | Clock Lift | 0 to 100 % | 0 % | Slows the chip clock. The pitch goes down (up to 2 octaves at 100 %). |
+| 1 | DATA | Data Line | 0 to 100 % | 0 % | The chance that a level bit is grounded on each tick. On KEYGEN it also flips bits in the wave RAM. |
+| 1 | ROW | Row Short | 0 to 100 % | 0 % | The chance that the table jumps to a different row. |
+| 1 | TICK | Tick Drag | 0 to 100 % | 0 % | Slows the tick rate (up to 75 % slower). |
+| 2 | GATE | Gate Tear | 0 to 100 % | 0 % | The chance that a tick is muted. |
+| 2 | BLEED | Bus Bleed | 0 to 100 % | 0 % | Mixes an inverted, delayed copy of the output back into the output. |
+| 2 | PINS | Pins | Low, Mid, High | Low | Selects the data bit for Data Line and the delay of Bus Bleed (1, 3 or 7 samples). |
+| 2 | BEND | Bend | Off (down), On (up) | Off | Turns the BENT faults on. |
 
 ## 3. Programs
 
@@ -232,8 +233,8 @@ Programs 57 to 64 use the lanes.
 ### 4.1 Play a minor arpeggio from one key
 
 1. Go to the ARP page.
-2. Set Step 1 to Step 4 to 0, +3, +7 and +12.
-3. Set Length to 4 and Ticks to 3.
+2. Set STEP 1 to STEP 4 to 0, +3, +7 and +12.
+3. Set LENGTH to 4 and SPEED (Ticks) to 3.
 4. Set Run to On.
 5. Hold one key.
 
@@ -245,7 +246,7 @@ Programs 57 to 64 use the lanes.
 
 ### 4.3 Play a sliding mono lead
 
-1. Go to the DIPS page.
+1. Go to the PLAY page.
 2. Set Mono and Glide to on.
 3. Go to the ARP page.
 4. Set Vibrato to 3 and Vib Speed to 5.
@@ -253,7 +254,7 @@ Programs 57 to 64 use the lanes.
 
 ### 4.4 Play KEYGEN drums
 
-1. Go to the MAIN page.
+1. Go to the PLAY page.
 2. Set Chip to KEYGEN and Lane to Noise.
 3. Turn Shape to select kick, snare, hat or zap.
 4. Turn Noise Rate to set the tail length.
@@ -267,13 +268,13 @@ Programs 57 to 64 use the lanes.
 
 ### 4.6 Shape a 6581 bass
 
-1. On MAIN, set Chip to 6581 and Shape to 2 (pulse).
+1. On PLAY, set Chip to 6581 and Shape to 2 (pulse).
 2. On CHIP, set Pulse Width to 4, Cutoff to 6 and Resonance to 9.
 3. Set Attack to 0, Decay to 6 and Sustain to 4 for a pluck.
 
 ### 4.7 Draw a pluck with a volume lane
 
-1. On MAIN, set Chip to 2A03 NTSC.
+1. On PLAY, set Chip to 2A03 NTSC.
 2. On MACRO 2, set Vol Macro to Once and Macro Speed to 2.
 3. On MACRO, set Vol Step 1 to 15, then lower each step to the right down to 0.
 4. Play a key. The note falls away over 16 ticks. Set Vol Macro to Loop 1 for a repeating tremolo instead.

@@ -211,7 +211,7 @@ def mpc_binary():
     entry = module.VSTPluginMain
     entry.restype, entry.argtypes = EP, [C.c_void_p]
     effect = entry(None)  # Framework explicitly permits a null host for offline use.
-    assert effect and effect.contents.magic == 0x56737450 and effect.contents.params == len(PARAMS)
+    assert effect and effect.contents.magic == 0x56737450 and effect.contents.params == len(PARAMS)+len(x.SCREEN)
     assert effect.contents.uid == x.UID and effect.contents.programs == PROGRAMS
     def dispatch(code, value=0, ptr=None):
         return effect.contents.dispatch(effect, code, 0, value, ptr, 0.)

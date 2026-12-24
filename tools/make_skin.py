@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Draw ChipCore's MPC skin (MAIN / ARP / CHIP / FX / DIPS / BENT) and its 1280x628 page proofs.
+"""Draw ChipCore's MPC skin (PLAY / CHIP / ARP / MACRO / MACRO 2 / FX / BENT) and its page previews.
 
-The look (0.2.0, extended in 0.3.0): an early home console running a cracktro. MAIN is the console deck with a
-CRT chip menu and a cartridge slot; ARP is a bevelled pattern editor; CHIP is a keygen window over copper bars and
-stars whose eight registers change with the selected chip (conditional components, text from
-build/chip_controls.json, written by tools/dump_controls.cpp from core/chip_controls.h); FX is a rack panel;
-DIPS is the underside of the cartridge board with two DIP blocks and an operator's settings sheet; BENT is the
-family circuit-bend board (tools/bent_board.py, the MoodRing master) with keygen marker notes.
-
-Every live readout is a film strip drawn in the 5x7 pixel font below, so the numbers look like the hardware.
+0.5.0: pixel art on one grid (tools/pixels.py), every page built from the cells of the MACRO 2 page: eight sliders or a
+picture on top, four wide knob cells below, one Q-Link row per row of four. A control that does nothing right now has
+a strip of tape on it that says why. Register names and values come from build/chip_controls.json (tools/dump_controls.cpp).
 See docs/skin.md.
 """
 # SPDX-License-Identifier: MIT
 import argparse
-from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
-import math
 import os
 from pathlib import Path
-import random
+import re
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -31,12 +26,8 @@ if not (SDK / "tools/gen_ui.py").is_file():
     raise SystemExit("Set MPC_SDK to the MPC Plugin SDK checkout containing tools/gen_ui.py.")
 sys.path.insert(0, str(SDK / "tools"))
 import gen_ui as ui  # noqa: E402
-import bent_board as board  # noqa: E402
-from bent_spec import SPEC  # noqa: E402
-
-W, H = 1280, 628
-FONT_MED, FONT_BOLD = "BarlowSemiCondensed-Medium.ttf", "BarlowSemiCondensed-SemiBold.ttf"
-FONT_MARKER = "SedgwickAve-Regular.ttf"
+import gc_mark  # noqa: E402
+from pixels import H, KIT, W, Pix, critter, dip, knob_frame, machine, mix, slider_frame, tw, wave  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------------------
 # Parameters (index order is permanent: core/patch.h)
@@ -85,30 +76,29 @@ RANGES = {"vol": (0, 100, 0, 75), "shape": (0, 3, 4, 1), "level": (0, 15, 16, 13
           **{f"md{n}": (0, 3, 4, 1) for n in range(1, 9)}}
 BOOL_DEFAULT_ON = {"d_sync", "d_wide", "d_pong"}
 
-# Q-Link rows of four, top to bottom (the plugin's single orientation is rows, as in 0.2.0).
+# Added after the 84 controls in 0.5.0 (src/ChipCore.cpp): pictures only. Id -> highest value.
+SCREEN = {"ui_arp": 4, "ui_vol": 8, "ui_pitch": 8, "ui_shape": 8, "ui_help": 255}
+
+# Q-Link rows of four, top to bottom. Rows, not the house's columns, because the owner locked MACRO 2 (2026-12-22):
+# "keep this as it is": its order, slider placement and rows stay, and the other pages follow its pattern.
 PAGES = [
-    ("MAIN", ["vol", "level", "shape", "decay", "noise", "chip", "lane", "stack"]),
-    ("ARP", ["s1", "s2", "s3", "s4", "length", "ticks", "clock", "run", "arp_mode", "arp_ord", "vib", "vib_spd"]),
-    # CHIP: rows 1-2 are the per-chip registers; row 3 (KEYGEN's classics) is drawn over row 1 when KEYGEN is chosen.
+    ("PLAY", ["chip", "lane", "shape", "vol", "level", "decay", "noise", "stack", "d_vel", "d_mono", "d_glide", "d_bounce"]),
     ("CHIP", MACROS + ["k_serial", "k_pwm", "k_flt", "k_time"]),
-    ("FX", ["echo", "echo_t", "echo_fb", "echo_dmp", "crush", "dsamp", "cutoff", "reso"]),
-    ("DIPS", ["d_vel", "d_mono", "d_glide", "d_bounce", "d_sync", "d_led", "d_wide", "d_pong"]),
-    ("BENT", ["b_clock", "b_data", "b_row", "b_tick", "b_gate", "b_bleed", "b_pins", "b_on"]),
-    # 0.4.0 macro lanes: volume and pitch lanes (rows 1-4), then the shape lane and the lane modes.
+    ("ARP", ["s1", "s2", "s3", "s4", "length", "ticks", "clock", "run", "arp_mode", "arp_ord", "vib", "vib_spd"]),
     ("MACRO", VOL_STEPS + PITCH_STEPS),
     ("MACRO 2", SHAPE_STEPS + list(MODE_IDS) + ["m_speed"]),
+    ("FX", ["echo", "echo_t", "echo_fb", "echo_dmp", "crush", "dsamp", "cutoff", "reso", "d_sync", "d_led", "d_wide", "d_pong"]),
+    ("BENT", ["b_clock", "b_data", "b_row", "b_tick", "b_gate", "b_bleed", "b_pins", "b_on"]),
 ]
-
-
-def ids_of(name):
-    return dict(PAGES)[name]
+KEYS = [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (4, 0), (5, 0)]        # function key, page under it: six keys
+TAB_NAMES = {"PLAY": "PLAY", "CHIP": "CHIP", "ARP": "ARP", "MACRO": "MACRO", "MACRO 2": "MACRO 2", "FX": "FX", "BENT": "BENT"}
 
 
 def metadata(path):
     """Parameter table from the host dump (build/params.json) when present, else from the tables above."""
     rows = json.loads(path.read_text(encoding="utf-8"))["params"] if path.is_file() else None
-    if rows is not None and len(rows) != len(IDS):
-        raise ValueError(f"{path}: expected {len(IDS)} ChipCore parameters, found {len(rows)}")
+    if rows is not None and len(rows) != len(IDS) + len(SCREEN):
+        raise ValueError(f"{path}: expected {len(IDS) + len(SCREEN)} ChipCore parameters, found {len(rows)}")
     out = {}
     for i, (pid, name) in enumerate(zip(IDS, NAMES)):
         choices = CHOICES.get(pid)
@@ -134,1346 +124,971 @@ def metadata(path):
             if unit and not display.endswith(unit):
                 display = f"{display} {unit}"
         out[pid] = ui.Param(i, name, kind, choices, d, display)
-    if out["b_pins"].choices != SPEC["bottom"][2]["options"]:
-        raise ValueError("Pins must have Low/Mid/High in board order")
+    for i, (pid, top) in enumerate(SCREEN.items(), len(IDS)):
+        if rows is not None and rows[i].get("id") not in (None, pid):
+            raise ValueError(f"{path}: expected {pid} at {i}")
+        out[pid] = ui.Param(i, pid, "int", None, 0., "")
     return out
 
 
 def check_layout():
     source = json.loads((PROJECT / "ui.json").read_text(encoding="utf-8"))
-    names = {pid: n for pid, n in zip(IDS, NAMES)}
+    names = dict(zip(IDS, NAMES))
     pages = [(p["name"], [c["param"] for c in p["controls"]]) for p in source["pages"]]
-    want = [(n, [names[i] for i in ids]) for n, ids in PAGES]
-    if source.get("qlinkGroups") != "rows" or pages != want:
+    if source.get("qlinkGroups") != "rows" or pages != [(n, [names[i] for i in ids]) for n, ids in PAGES]:
         raise ValueError("ui.json and make_skin.PAGES disagree (pages, order or qlinkGroups rows)")
     if sorted(i for _, ids in PAGES for i in ids) != sorted(IDS):
-        raise ValueError("Every parameter must sit on exactly one page")
-    if ids_of("BENT") != sum(board.qlink_rows(SPEC), []):
-        raise ValueError("Board artwork and BENT Q-Links disagree")
+        raise ValueError("Every control must sit on exactly one page")
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Drawing helpers
+# Words. What the chips are called, what their voices are and what every control does.
 # ---------------------------------------------------------------------------------------------------------------
-@lru_cache(maxsize=256)
-def font(size, face=FONT_MED):
-    return ImageFont.truetype(str(HERE / "fonts" / face), int(size))
+CHIP = [("TV 60", "TV CONSOLE", "2A03"), ("TV 50", "TV CONSOLE EU", "2A07"), ("POCKET", "POCKET", "DMG"),
+        ("PCOLOR", "POCKET COLOR", "CGB"), ("MICRO", "HOME MICRO", "3-8910"), ("ARCADE", "ARCADE", "76489"),
+        ("KEYGEN", "KEYGEN", "TRACKER"), ("16-BIT", "16-BIT FM", "2612"), ("HOME64", "HOME 64", "6581"),
+        ("BEEPER", "BEEPER", "1-BIT"), ("BLOCK", "NOTE BLOCK", "25 KEYS")]
+# chip family -> voice (Lane 0..2) -> name, notes at once on one chip, what it is good for
+VOICE = [
+    [("PULSE", 2, "BRIGHT LEADS AND CHORDS"), ("TRIANGLE", 1, "SOFT ROUND BASS"), ("NOISE", 1, "DRUMS AND WIND")],
+    [("PULSE", 2, "BRIGHT LEADS AND CHORDS"), ("WAVE", 1, "SMALL DRAWN WAVES"), ("NOISE", 1, "DRUMS AND WIND")],
+    [("SQUARE", 3, "HOLLOW LEADS AND CHORDS"), ("BUZZER", 3, "ENVELOPE USED AS A BASS"), ("NOISE", 3, "HISS AND DRUMS")],
+    [("SQUARE", 3, "CLEAN LEADS AND CHORDS"), ("RASP", 1, "METAL BASS FROM NOISE"), ("NOISE", 1, "HISS AND DRUMS")],
+    [("LEAD", 4, "MOVING TRACKER LEADS"), ("TWINS", 4, "TWO DETUNED VOICES"), ("DRUMS", 4, "KICK SNARE HAT ZAP")],
+    [("FM", 4, "BASS LEAD PIANO BRASS"), ("METAL", 4, "BELLS AND CLANGS"), ("DRUMS", 4, "CRUNCHY 8-BIT KIT")],
+    [("WAVE", 3, "TRI SAW PULSE NOISE"), ("COMBO", 3, "TWO WAVES AT ONCE"), ("DRUMS", 3, "FAST WAVE SWITCHING")],
+    [("CHORD", 4, "NOTES TAKING TURNS"), ("PIN", 4, "THIN PIN PULSES"), ("CLICKS", 4, "TINY DRUM CLICKS")],
+    [("BLOCKS A", 4, "HARP BASS BELLS FLUTE"), ("BLOCKS B", 4, "CHIME XYLO PLING GUITAR"), ("DRUMS", 4, "KICK SNARE CLICK HAT")]]
+DUTY, HISS = (["12%", "25%", "50%", "75%"], ["d12", "d25", "d50", "d75"]), (["HISS", "BUZZ", "HISS", "BUZZ"], ["noise"] * 4)
+DRUM = ["drum", "noise", "noise", "drum"]
+KG, FM, BL = ["TRI", "SAW", "PULSE", "METAL"], ["BASS", "LEAD", "PIANO", "BRASS"], ["sin", "fm", "sin", "sin"]
+# family -> voice -> (names of the four Shapes, their pictures); None = the voice has one shape
+SHAPE = [
+    [DUTY, None, HISS],
+    [DUTY, (["WAVE 1", "WAVE 2", "WAVE 3", "WAVE 4"], ["tri", "saw", "ring", "fm"]), HISS],
+    [None, (["SAW DN", "TRI", "SAW UP", "DECAY"], ["sawdn", "tri", "saw", "decay"]), None],
+    [None, None, None],
+    [(KG, ["tri", "saw", "d30", "fm"]), (KG, ["tri", "saw", "d30", "fm"]), (["KICK", "SNARE", "HAT", "ZAP"], DRUM)],
+    [(FM, ["fm", "saw", "sin", "saw"]), (FM, ["fm", "saw", "sin", "saw"]), (["KICK", "SNARE", "TOM", "HAT"], DRUM)],
+    [(["TRI", "SAW", "PULSE", "NOISE"], ["tri", "saw", "d50", "noise"]), (["TRI+SAW", "PUL+SAW", "PUL+TRI", "RING"], ["tri", "saw", "d40", "ring"]), (["KICK", "SNARE", "HAT", "TOM"], DRUM)],
+    [(["50%", "25%", "12%", "6%"], ["d50", "d25", "d12", "d6"]), (["50%", "25%", "12%", "6%"], ["d50", "d25", "d12", "d6"]), (["TINY", "SHORT", "MID", "LONG"], ["drum"] * 4)],
+    [(["HARP", "BASS", "BELLS", "FLUTE"], BL), (["CHIME", "XYLO", "PLING", "GUITAR"], BL), (["KICK", "SNARE", "CLICK", "HAT"], DRUM)]]
+# registers that do nothing on a voice (measured on the 0.4.1 engine), slots a..h
+OFF = [["f", "abcdh", "acdfg"], ["f", "abcd", "acdfg"], ["d", "c", "abcdg"], ["", "g", "g"], ["h", "h", "efg"],
+       ["", "d", "abcdefgh"], ["", "", "b"], ["", "a", "ab"], ["", "", "ad"]]
+REG_NAME = {"DUTY SEQ": "DUTY", "HW ENVELOPE": "ENV", "SWEEP RATE": "RATE", "PITCH DROP": "DROP", "WAVE RAM": "WAVE",
+            "ENV SHAPE": "ENV", "ENV RATE": "RATE", "NOISE MIX": "NOISE", "BUZZ TUNE": "BUZZ", "WAVE BITS": "BITS",
+            "LIST SPEED": "LIST", "DRUM TUNE": "TUNE", "ALGORITHM": "ALGO", "FEEDBACK": "FBACK", "MOD LEVEL": "BRIGHT",
+            "MOD RATIO": "RATIO", "PULSE WIDTH": "WIDTH", "RESONANCE": "RESO", "MUX RATE": "TURNS", "PIN WIDTH": "PIN",
+            "KEY CLICK": "CLICK", "SPEAKER": "CONE", "TICK LOCK": "TICKS"}
+REG_HELP = {"DUTY SEQ": "PULSE WIDTH CHANGES BY ITSELF", "HW ENVELOPE": "THE CHIP'S OWN FADE", "SWEEP": "PITCH SLIDES UP OR DOWN: LASERS",
+            "SWEEP RATE": "HOW FAST IT SLIDES", "LENGTH": "CUTS THE NOTE SHORT", "LINEAR": "SHORT, STABBY TRIANGLE NOTES",
+            "PITCH DROP": "NOTE STARTS HIGH AND FALLS", "TREMOLO": "LOUDNESS WOBBLE", "WAVE RAM": "15 MORE DRAWN WAVES",
+            "ENV SHAPE": "THE REPEATING ENVELOPE'S SHAPE", "ENV RATE": "KEY = FOLLOWS YOUR NOTE", "NOISE MIX": "HISS ON TOP OF THE TONE",
+            "BUZZ TUNE": "BUZZ PITCH AGAINST THE NOTE", "ATTACK": "HOW SLOWLY THE NOTE STARTS", "UNISON": "HOW FAR APART THE TWINS ARE",
+            "WAVE BITS": "LESS BITS = ROUGHER WAVE", "LIST SPEED": "HOW FAST THE SERIAL LIST PLAYS", "DRUM TUNE": "DRUMS HIGHER OR LOWER",
+            "ALGORITHM": "HOW THE 4 PARTS ARE WIRED", "FEEDBACK": "MORE EDGE, THEN NOISE", "MOD LEVEL": "HOW BRIGHT THE FM IS",
+            "MOD RATIO": "WARM, HOLLOW OR METAL", "DECAY": "HOW FAST IT FALLS TO SUSTAIN", "RELEASE": "HOW LONG IT RINGS AFTER THE KEY",
+            "LFO": "VIBRATO AND TREMOLO TOGETHER", "PULSE WIDTH": "HOW THIN THE PULSE IS", "PWM": "THE WIDTH MOVES BY ITSELF",
+            "CUTOFF": "THE FAMOUS FILTER. OPEN = OFF", "RESONANCE": "A PEAK AT THE CUTOFF", "SUSTAIN": "THE LEVEL WHILE YOU HOLD",
+            "MUX RATE": "HOW LONG EACH NOTE'S TURN LASTS", "PIN WIDTH": "THIN PULSES = THIN SOUND", "KEY CLICK": "A CLICK WHEN THE NOTE STARTS",
+            "SPEAKER": "HOW BIG THE CONE IS", "RANGE": "STAY IN 25 KEYS, OR PLAY THEM ALL", "TICK LOCK": "NOTES WAIT FOR THE GAME'S TICK",
+            "RING": "HOW LONG THE BLOCK RINGS", "TONE": "HOW BRIGHT THE BLOCK IS"}
+TITLE = {"chip": "MACHINE", "lane": "VOICE", "shape": "SHAPE", "vol": "VOLUME", "level": "LEVEL", "decay": "FADE", "noise": "NOISE PITCH",
+         "stack": "CHIPS", "d_vel": "VELOCITY", "d_mono": "MONO", "d_glide": "GLIDE", "d_bounce": "BOUNCE", "length": "LENGTH",
+         "ticks": "SPEED", "clock": "CLOCK", "run": "RUN", "arp_mode": "PLAYS", "arp_ord": "ORDER", "vib": "VIBRATO", "vib_spd": "VIB SPEED",
+         "k_serial": "SERIAL", "k_pwm": "PWM DEPTH", "k_flt": "FILTER SWEEP", "k_time": "SWEEP TIME", "echo": "ECHO", "echo_t": "TIME",
+         "echo_fb": "REPEATS", "echo_dmp": "DARKEN", "crush": "CRUSH", "dsamp": "SLOW", "cutoff": "CUTOFF", "reso": "RESO",
+         "d_sync": "KEY SYNC", "d_led": "LED FILTER", "d_wide": "WIDE", "d_pong": "ECHO PONG", "b_clock": "CLOCK", "b_data": "DATA",
+         "b_row": "ROW", "b_tick": "TICK", "b_gate": "GATE", "b_bleed": "BLEED", "b_pins": "PINS", "b_on": "BEND",
+         "m_vol": "VOL MACRO", "m_pitch": "PITCH MACRO", "m_shape": "SHAPE MACRO", "m_speed": "MACRO SPEED",
+         **{f"s{n}": f"STEP {n}" for n in range(1, 5)}, **{f"m{q}{n}": f"STEP {n}" for q in "vpd" for n in range(1, 9)}}
+STEPPED, LOUD, SHAPED = "NOTES UP OR DOWN FROM THE KEY", "LOUDNESS ON THIS STEP. 0 = SILENT", "THE SHAPE ON THIS STEP"
+LANE_MODE = "OFF, PLAY ONCE, OR LOOP FROM A STEP"
+HELP = {"chip": "PICK A SOUND CHIP. IT RESETS THE NOTES", "lane": "WHICH PART OF THE CHIP YOUR KEYS PLAY", "shape": "THE TONE COLOUR OF THIS VOICE",
+        "vol": "HOW LOUD CHIPCORE IS", "level": "THE 16 LOUDNESS STEPS OF THE CHIP", "decay": "HOLD THE NOTE, OR FADE FAST TO SLOW",
+        "noise": "HISS HIGH OR RUMBLE LOW", "stack": "ADD A SECOND CHIP: TWICE THE NOTES", "d_vel": "HIT HARDER = LOUDER",
+        "d_mono": "ONE NOTE AT A TIME", "d_glide": "SLIDE FROM NOTE TO NOTE", "d_bounce": "ARP STEPS GO UP, THEN BACK DOWN",
+        "length": "HOW MANY STEPS BEFORE IT REPEATS", "ticks": "TICKS PER STEP: LESS IS FASTER", "clock": "THE CHIP'S HEARTBEAT. SONG = MPC TEMPO",
+        "run": "TURN THE ARP ON", "arp_mode": "THESE STEPS, OR THE CHORD YOU HOLD", "arp_ord": "WHICH WAY THE NOTES GO", "vib": "PITCH WOBBLE",
+        "vib_spd": "HOW FAST IT WOBBLES", "k_serial": "255 SECRET NOTE STARTS. 0 = NONE", "k_pwm": "HOW FAR THE PULSE WIDTH MOVES",
+        "k_flt": "HOW FAR THE FILTER MOVES", "k_time": "HOW LONG ONE SWEEP TAKES", "echo": "HOW LOUD THE ECHO IS",
+        "echo_t": "TIME BETWEEN ECHOES, IN CHIP TICKS", "echo_fb": "HOW LONG THE ECHO GOES ON", "echo_dmp": "EACH REPEAT GETS DARKER",
+        "crush": "FEWER BITS = MORE CRUNCH", "dsamp": "A SLOWER OUTPUT CHIP = MORE GRIT", "cutoff": "TAKE THE TOP OFF THE SOUND",
+        "reso": "A PEAK AT THE CUTOFF", "d_sync": "KEYGEN SWEEPS RESTART ON EACH NOTE", "d_led": "THE OLD COMPUTER'S SOFT FILTER",
+        "d_wide": "KEYGEN VOICES SPREAD LEFT AND RIGHT", "d_pong": "ECHO JUMPS LEFT TO RIGHT", "b_clock": "SLOW THE CHIP: PITCH FALLS",
+        "b_data": "GROUND A DATA BIT NOW AND THEN", "b_row": "THE ARP JUMPS TO WRONG STEPS", "b_tick": "THE HEARTBEAT DRAGS",
+        "b_gate": "TICKS GO MISSING", "b_bleed": "OUTPUT LEAKS BACK INSIDE OUT", "b_pins": "WHICH PINS THE FAULTS TOUCH",
+        "b_on": "UP = BENT. DOWN = CLEAN AGAIN", "m_vol": LANE_MODE, "m_pitch": LANE_MODE, "m_shape": LANE_MODE,
+        "m_speed": "TICKS PER STEP, FOR ALL THREE LANES", **{f"s{n}": STEPPED for n in range(1, 5)},
+        **{f"mv{n}": LOUD for n in range(1, 9)}, **{f"mp{n}": STEPPED for n in range(1, 9)}, **{f"md{n}": SHAPED for n in range(1, 9)}}
+IDLE_HELP = {"PLAY": "PICK A MACHINE UP HERE, THEN PLAY", "CHIP": "THESE CONTROLS CHANGE WITH THE MACHINE",
+             "ARP": "ONE KEY PLAYS A RUN OF NOTES", "MACRO": "EVERY NOTE WALKS THROUGH THESE STEPS",
+             "MACRO 2": "THE SHAPE LANE, AND THE LANE SWITCHES", "FX": "ECHO, GRIT AND FILTER FOR EVERY MACHINE",
+             "BENT": "NOTHING HERE CAN HURT YOUR MPC"}
+IVL = ["ROOT", "MIN 2", "MAJ 2", "MIN 3", "MAJ 3", "4TH", "TRITONE", "5TH", "MIN 6", "MAJ 6", "MIN 7", "MAJ 7", "OCTAVE"]
+FOCUS = {"PLAY": "ffe2262b", "CHIP": "ff6cf2ff", "ARP": "ffffe05c", "MACRO": "ff78ffbe", "MACRO 2": "ff78ffbe", "FX": "ffffb244", "BENT": "ffffd060"}
+MARK = (1140, 11, 118)          # the Greasy.wtf mark: x, y, width on the 1280 x 628 page
+X8, X4 = (10, 60, 110, 160, 218, 268, 318, 368), (10, 113, 216, 319)
 
 
-def use_board_fonts():
-    board.sys_font = lambda name, size: font(int(size * board.K), FONT_BOLD if name in
-                                              ("ariblk.ttf", "consolab.ttf", "bahnschrift.ttf") else FONT_MED)
+def words(pid):
+    """What the read-out says at each frame, frame k = k / (frames - 1) of the control's travel."""
+    if pid in MODE_IDS:
+        return ["OFF", "ONCE"] + [f"LOOP{n}" for n in range(1, 9)]
+    lo, hi, steps, _ = RANGES[pid]
+    n = steps or 101
+    vals = [round(lo + (hi - lo) * k / (n - 1)) for k in range(n)]
+    if pid in ("s1", "s2", "s3", "s4") or pid in PITCH_STEPS:
+        return [f"+{v}" if v > 0 else str(v) for v in vals]
+    if pid == "decay":
+        return ["HOLD", "FAST", "2", "3", "4", "5", "6", "7", "SLOW"]
+    if pid == "cutoff":
+        hz = [40 * 450 ** (v / 100) for v in vals]
+        return ["OPEN" if v >= 100 else f"{h / 1000:.1f}K" if h >= 1000 else f"{round(h)}HZ" for v, h in zip(vals, hz)]
+    f = {"k_serial": lambda v: f"#{v}" if v else "OFF", "echo_fb": lambda v: f"{v}%" if v else "AUTO",
+         "length": lambda v: f"{v} STEP" + ("S" if v > 1 else ""), "crush": lambda v: f"{16 - v}BIT" if v else "OFF",
+         "dsamp": lambda v: f"/{v + 1}" if v else "OFF", "vib": lambda v: str(v) if v else "OFF"}.get(pid)
+    if not f:
+        f = (lambda v: f"{v}TK") if pid in ("echo_t", "ticks", "m_speed", "k_time") else (lambda v: f"{v}%") if not steps else str
+    return [f(v) for v in vals]
 
 
-def rgb(h, a=255):
-    h = h.lstrip("#")
-    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a)
+def register_word(s):
+    """A register's value from the engine ("RATE 5", "FADE 2") as it fits 42 cells."""
+    s = s.replace("12-25-50", "12..50")
+    m = re.fullmatch(r"(FADE|LOOP|SWELL|DEPTH|RATE|DOWN|UP|NOISE|WAVE|CLICK|CONE|PIN|PWM|RES|LFO|ALG|LVL|S|FB) (\d+)", s)
+    if not m:
+        return s
+    a, n = m.groups()
+    return n if a not in ("FADE", "LOOP", "SWELL", "DOWN", "UP") else ("DN" if a == "DOWN" else a) + n
 
 
-def mix(a, b, t):
-    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(len(a)))
+# ---------------------------------------------------------------------------------------------------------------
+# A page: the painted background, then three layers of components. "under": moving pictures that take no touches,
+# "cells": the controls, "over": sticky tape on a control that does nothing right now, and the step lights.
+# ---------------------------------------------------------------------------------------------------------------
+def box(x, y, w, h, page=True):
+    return f"{x * 3 + (1 if page else 0)} {y * 3} {w * 3} {h * 3}"
 
 
-def layer():
-    return Image.new("RGBA", (W, H), (0, 0, 0, 0))
+class Skin:
+    def __init__(self, params, controls):
+        self.p, self.controls = params, controls
+        self.assets, self.defs, self.known = {}, {}, {}
+        self.fam = [c["family"] for c in controls["chips"]]
+        self.knobs, self.films = 0, 0
+
+    def add(self, name, im):
+        """Keep a picture once, whatever name asks for it."""
+        im = im if isinstance(im, Image.Image) else im.big()
+        name = re.sub(r"[^A-Za-z0-9 -]+", "_", name)               # plain file names only
+        key = (im.size, hashlib.sha1(im.tobytes()).digest())
+        if key not in self.known:
+            if f"{name}.png" in self.assets:
+                raise ValueError(f"two pictures called {name}")
+            self.assets[f"{name}.png"] = im
+            self.known[key] = f"{name}.png"
+        return self.known[key]
+
+    def strip(self, name, frames):
+        ims = [f.big() for f in frames]
+        out = Image.new("RGBA", (ims[0].width, ims[0].height * len(ims)))
+        for k, im in enumerate(ims):
+            out.paste(im, (0, k * im.height))
+        if out.height > 16384:
+            raise ValueError(f"{name}: film strip {out.height} px tall")
+        return self.add(name, out)
+
+    # conditions: a component is there only while all of them hold
+    def when(self, pid, lo, hi=None):
+        p = self.p[pid]
+        n = len(p.choices) if p.choices else SCREEN[pid] + 1 if pid in SCREEN else RANGES[pid][2] or 101
+        hi = lo if hi is None else hi
+        return f"IndexedEnabling/{lo}/{n}/{p.handle}" if lo == hi else f"RangedEnabling/{lo}/{hi}/{n}/{p.handle}"
+
+    def family(self, *fams):
+        ks = [k for k, f in enumerate(self.fam) if f in fams]
+        if ks[-1] - ks[0] + 1 != len(ks):
+            raise ValueError("families must be neighbours")
+        return self.when("chip", ks[0], ks[-1])
 
 
-def text(d, xy, s, size, colour, anchor="lm", face=FONT_MED):
-    d.text(xy, s, font=font(size, face), fill=colour, anchor=anchor)
+class Page:
+    def __init__(self, skin, name, title):
+        self.s, self.name, self.k = skin, name, KIT[name]
+        self.under, self.cells, self.over, self.rects, self.count = [], [], [], [], 0
+        k = self.k
+        b = self.bg = Pix(W, H)
+        b.dither(0, 23, W, H - 23, k["bg"], k["bg2"])
+        b.R(0, 0, W, 21, k["head"]); b.R(0, 21, W, 1, k["lt"]); b.R(0, 22, W, 1, k["dk"])
+        if name == "CHIP":                          # the keygen's copper bars
+            for q, y in (("#c0262b", 1), ("#d0782a", 3), ("#2a78c0", 16), ("#7a2ac0", 18)):
+                b.R(0, y, W, 1, mix(q, k["head"], .35)); b.R(0, y + 1, W, 1, mix(q, k["head"], .7))
+        chrome = ("#ffffff", "#dfe4f4", "#9aa4c8", "#5c668c", "#f2d49a", "#fff2cc", "#c9a468")
+        x = 7
+        for part in ("CHIP", "//", "CORE"):
+            b.T(part, x, 4, "#ff3a3f" if part == "//" else (lambda r: chrome[r]), 2, sh="#000000")
+            x += len(part) * 12
+        if title:
+            b.T(title, 134, 3, "#ffffff")
+
+    # ---- components
+    def comp(self, layer, name, definition, bounds, pid=None, when=(), focus="No"):
+        """definition is kept once per different content."""
+        text = json.dumps(definition)
+        key = self.s.known.get(text)
+        if not key:
+            key = self.s.known[text] = f"c{len(self.s.defs)} {name}"
+            self.s.defs[key] = definition
+        layer.append(ui.entry(name, key, ui.obj(("version", 1), ("handleName", "Data")), bounds, focus, "Show" if pid is None else "Hide",
+                              "Always", remap=[("Data", self.s.p[pid].handle)] if pid else (), invalidating=list(when) or None))
+
+    def pic(self, layer, name, p, when=()):
+        """A still picture (a Pix that knows where it is on the page), cut to its ink. Takes no touches."""
+        cut = p.im.getbbox()
+        if not cut:
+            raise ValueError(f"{name}: empty picture")
+        im = p.im.crop(cut).resize(((cut[2] - cut[0]) * 3, (cut[3] - cut[1]) * 3), Image.NEAREST)
+        file = self.s.add(name, im)
+        self.comp(layer, name, ui.component_definition([], [], "00000000", ignore_mouse=True, bg_image=file),
+                  box(p.ox + cut[0], p.oy + cut[1], cut[2] - cut[0], cut[3] - cut[1]), None, when)
+
+    def film(self, layer, name, pid, frames, when=()):
+        """A picture per value of a control, cut to the ink of all frames together. Takes no touches."""
+        cuts = [c for c in (f.im.getbbox() for f in frames) if c]
+        cut = (min(c[0] for c in cuts), min(c[1] for c in cuts), max(c[2] for c in cuts), max(c[3] for c in cuts))
+        small = []
+        for f in frames:
+            q = Pix(1, 1); q.im = f.im.crop(cut); q.w, q.h = q.im.size
+            small.append(q)
+        file = self.s.strip(name, small)
+        x, y, w, h = frames[0].ox + cut[0], frames[0].oy + cut[1], cut[2] - cut[0], cut[3] - cut[1]
+        data = ui.obj(("version", 2), ("imageType", "FilmStrip"), ("colour", "0"), ("image", file), ("numFrames", len(frames)), ("handleName", "Data"))
+        self.comp(layer, name, ui.component_definition([], [ui.entry("film", "Image", data, box(0, 0, w, h, False), "No", "Show", "Always")],
+                                                       "00000000", ignore_mouse=True), box(x, y, w, h), pid, when)
+
+    def cell(self, pid, x, y, w, h, kids, overlay="knob overlay", when=()):
+        focus = ui.entry("focus", "Focus", ui.focus_data(FOCUS[self.name]), box(0, 0, w, h, False), "No", "Show", "WhenFocussed")
+        actions = ui.control_actions(overlay) if overlay else [ui.action("Mouse Down", "Q-Link", "Data")]
+        self.comp(self.cells, self.s.p[pid].name, ui.component_definition(actions, [focus] + kids, "00000000"), box(x, y, w, h), pid, when, "Yes")
+        self.count += 1
+
+    def button(self, on, off, bid, group, rect):
+        return ui.entry(f"button {bid}", "Button", ui.button_data(on, off, bid, group), box(*rect, False), "No", "Show", "Always")
+
+    def texts(self, name, pid, ws, x, y, w, h, col, sub=None, pics=None, when=()):
+        frames = []
+        for i, s in enumerate(ws):
+            p = Pix(w, h, ox=x, oy=y)
+            if pics or sub:
+                p.T(s, x + w / 2, y + 1, col, 1, "m")
+                if tw(s) > w:
+                    raise ValueError(f"{s!r} is too wide for {name}")
+                if pics:
+                    wave(p, pics[i], x + (w - 30) // 2, y + 10, 30, 5, mix(col, self.k["lcd"], .25))
+                else:
+                    p.T(sub[i], x + w / 2, y + 9, self.k["mut"], 1, "m")
+            elif tw(s) > w and s.count(" ") == 1:           # two words, two lines
+                for j, part in enumerate(s.split()):
+                    p.T(part, x + w / 2, y + 1 + j * 8, col, 1, "m")
+            else:
+                p.fit(s, x, y, w, h, col)
+            frames.append(p)
+        self.film(self.under, name, pid, frames, when)
+
+    # ---- tape over a control that does nothing right now: it says why, and lets touches through
+    def tape(self, x, y, w, h, lines, when, lcd):
+        """lcd: the read-out's rectangle, left clear so the value can still be read."""
+        p = Pix(w, h, ox=x, oy=y)
+        p.im.paste(mix(self.k["bg"], "#000000", .1)[:3] + (150,), (1, 1, w - 1, h - 1))
+        lx, ly, lw, lh = lcd
+        p.im.paste((0, 0, 0, 0), (lx - x, ly - y, lx - x + lw, ly - y + lh))
+        th = 16 if h > 60 and w > 60 else len(lines) * 9 + 3
+        tx, tyw = (x + 1, w - 2)
+        ty = y + 14 + (ly - y - 15 - th) // 2 if w < 60 else y + h - th - 1
+        p.R(tx, ty, tyw, th, "#f3e7b4"); p.R(tx, ty, tyw, 1, "#fffbe4"); p.R(tx, ty + th - 1, tyw, 1, "#a8925a")
+        for j in range(0, th, 2):
+            p.R(tx, ty + j, 1, 1, "#a8925a"); p.R(tx + tyw - 1, ty + j, 1, 1, "#a8925a")
+        for i, s in enumerate(lines):
+            if tw(s) > tyw - 1:
+                raise ValueError(f"tape text {s!r} is too wide")
+            p.T(s, x + w / 2, ty + (th - len(lines) * 9 + 1) // 2 + i * 9, "#2a2014", 1, "m")
+        for c in (when if when and isinstance(when[0], (list, tuple)) else [when]):
+            self.pic(self.over, "tape " + " ".join(lines).lower() + f" {self.name.lower()} {w}x{h}", p, c)
+
+    # ---- the slider cell of the locked MACRO 2 page: title plate, ruler and slider, read-out. 48 wide.
+    def slider(self, pid, x, y, h, title=None, col=None, bi=False, cap="#9aa8dc", sub=None, readout=True):
+        k, col, w = self.k, col or self.k["val"], 48
+        self.bg.bev(x, y, w, h, k["lt"], k["dk"], k["face"])
+        self.bg.plate(x, y, w, TITLE[pid] if title is None else title, k)
+        wh = h - 35
+        n = len(self.s.p[pid].choices) if self.s.p[pid].choices else RANGES[pid][2] or 61
+        key = f"slider {self.name.lower()} {wh} {n} {col[1:]}{' bi' if bi else ''}"
+        file = self.s.films_cache.get(key)
+        if not file:
+            file = self.s.films_cache[key] = self.s.strip(key, [slider_frame(k, wh, n, i / (n - 1), col, bi, cap) for i in range(n)])
+        self.bg.lcd(x + 2, y + h - 20, w - 4, 18, k)
+        self.cell(pid, x, y, w, h, [ui.entry("slider", "Knob", ui.knob_filmstrip_data(file, n, "Vertical"), box(10, 14, 28, wh, False), "No", "Show", "Always")],
+                  "pitch overlay" if bi else "knob overlay")
+        if readout:
+            self.texts(f"say {pid}", pid, words(pid), x + 3, y + h - 20, 42, 18, col, sub=sub)
+        return x + 2, y + h - 20, 44, 18
+
+    def knob(self, pid, x, y, kx, ky):
+        p = self.s.p[pid]
+        n = len(p.choices) if p.choices else RANGES[pid][2] or 61
+        n = 61 if n > 61 else n
+        key = f"knob {self.name.lower()} {n}"
+        file = self.s.films_cache.get(key)
+        if not file:
+            file = self.s.films_cache[key] = self.s.strip(key, [knob_frame(self.k, n, i / (n - 1), self.name == "PLAY") for i in range(n)])
+        return ui.entry("knob", "Knob", ui.knob_filmstrip_data(file, n), box(kx, ky, 29, 29, False), "No", "Show", "Always")
+
+    # ---- knob cell of the locked page: title, knob left, read-out right. 97 wide.
+    def wide(self, pid, x, y, h, right=" ", ws=None, pips=True, paint=None, when=(), say=True):
+        k, w, p = self.k, 97, paint or self.bg
+        p.bev(x, y, w, h, k["lt"], k["dk"], k["face"]); p.plate(x, y, w, TITLE[pid], k, right=right)
+        ky = 16 if h > 60 else 14
+        p.lcd(x + 34, y + ky + 1, 61, 18, k)
+        self.cell(pid, x, y, w, h, [self.knob(pid, x, y, 4, ky)], when=when)
+        if say:
+            self.texts(f"say {pid}", pid, ws or words(pid), x + 35, y + ky + 1, 58, 18, k["val"], when=when)
+        if pips:
+            n = len(ws) if ws else RANGES[pid][2] if RANGES[pid][2] and RANGES[pid][2] <= 16 else 11
+            cw, on, off = 55 // n, k["acc"] if self.name == "PLAY" else k["val"], mix(k["face"], k["dk"], .5)
+            frames = []
+            for f in range(n):
+                q = Pix(55, 4, ox=x + 38, oy=y + ky + 23)
+                for i in range(n):
+                    q.R(x + 38 + i * cw, y + ky + 23, cw - 1, 4, on if (i == f if ws else i <= f) else off)
+                frames.append(q)
+            self.film(self.under, f"pips {self.name.lower()} {n}{' pick' if ws else ''}", pid, frames, when)
+        return x + 34, y + ky + 1, 61, 18
+
+    # ---- a two-way switch: the whole cell is the button
+    def switch(self, pid, x, y, h, say, right=None):
+        k, w, files = self.k, 97, []
+        self.bg.bev(x, y, w, h, k["lt"], k["dk"], k["face"])
+        for on in (1, 0):
+            p = Pix(w - 4, h - 4, k["face"], ox=x + 2, oy=y + 2)
+            if h < 30:
+                if right: p.T(right, x + 5, y + 14, k["mut"])
+                p.T(TITLE[pid], x + 5, y + 4, k["tx"]); p.T(say[on], x + (23 if right else 5), y + 14, "#a3161b" if on else k["mut"])
+                dip(p, x + 74, y + 3, on, 16, 20)
+            else:
+                p.plate(x, y, w, TITLE[pid], k, right=right if right else ("ON" if on else "OFF"))
+                if h < 60:
+                    dip(p, x + 9, y + 16, on, 18, 26)
+                    p.lcd(x + 34, y + 15, 61, 18, k); p.fit(say[on], x + 35, y + 15, 58, 18, k["val"])
+                else:
+                    dip(p, x + 8, y + 20, on, 22, 40)
+                    p.lcd(x + 38, y + 22, 55, 34, k)
+                    for j, s in enumerate(say[on]):
+                        p.T(s, x + 65.5, y + 29 + j * 11, k["val"], 1, "m")
+            files.append(self.s.add(f"switch {pid} {'on' if on else 'off'}", p))
+        self.cell(pid, x, y, w, h, [self.button(*files, 1, 1, (2, 2, w - 4, h - 4))], None)
+        return (x + 34, y + 15, 61, 18) if h < 60 else (x + 38, y + 22, 55, 34)
+
+    # ---- captions
+    def tag(self, x, y, n):
+        k = self.k
+        self.bg.R(x, y, 15, 9, k["dk"]); self.bg.T(f"Q{n}", x + 2, y + 1, "#ffffff" if self.name == "PLAY" else k["band"])
+
+    def band(self, y, n1, s1, n2=None, s2="", paint=None):
+        self.tag(10, y, n1); self.bg.T(s1, 29, y + 1, self.k["band"])
+        if n2:
+            self.tag(218, y, n2); self.bg.T(s2, 237, y + 1, self.k["band"])
+
+    def frame(self, x, y, w, h, pad=2):
+        self.rects.append(box(x - pad, y - pad, w + 2 * pad, h + 2 * pad))
+
+    def line(self, name, s, x, y, col, al="l", when=(), layer=None):
+        w = tw(s)
+        x = x - w if al == "r" else round(x - w / 2) if al == "m" else x
+        p = Pix(w, 7, ox=x, oy=y)
+        p.T(s, x, y, col)
+        self.pic(self.under if layer is None else layer, name, p, when)
+
+    def helps(self):
+        """One line under the title that follows the control being turned (Help Line, sent by the plugin)."""
+        k = self.k
+        col = mix("#d0cabb" if self.name == "PLAY" else k["mut"], k["head"], .1)
+        mine = {}
+        for pid in dict(PAGES)[self.name]:
+            if pid in MACROS:
+                for f, regs in enumerate(self.s.controls["families"]):
+                    r = regs[MACROS.index(pid)]
+                    mine[100 + 8 * f + MACROS.index(pid)] = REG_HELP[r["label"]] if r else "THIS CHIP HAS NOTHING HERE"
+            else:
+                mine[1 + IDS.index(pid)] = HELP[pid]
+        runs, last = [], None                       # neighbours with the same words share one picture
+        for n in range(256):
+            s = mine.get(n, IDLE_HELP[self.name])
+            if s == last:
+                runs[-1][1] = n
+            else:
+                runs.append([n, n, s])
+            last = s
+        for lo, hi, s in runs:
+            if len(s) > 40:
+                raise ValueError(f"help line over 40 letters: {s}")
+            self.line(f"help {self.name.lower()} {s[:18].lower()}", s, 134, 12, col, when=[self.s.when("ui_help", lo, hi)])
+
+    def lights(self, pid, light, n, x, y, when=()):
+        """The title plate of the step that is playing lights up."""
+        p = Pix(44, 10, ox=x + 2, oy=y + 2)
+        p.plate(x, y, 48, TITLE[pid], self.k, True)
+        self.pic(self.over, f"lit {self.name.lower()} {TITLE[pid].lower()}", p, [self.s.when(light, n), *when])
+
+    def wake(self, mode, y):
+        """The lane's own switch: tap a sleeping lane and it loops, tap again and it sleeps."""
+        k, x, w, s = self.k, 250, 166, self.s
+        text, tag = "LANE OFF: TAP TO WAKE", Pix(w, 16, ox=x, oy=y - 17)
+        t = tw(text) + 8
+        tag.R(416 - t, y - 10, t, 9, "#e2262b"); tag.T(text, 416 - t / 2, y - 9, "#ffffff", 1, "m")
+        s.films_cache.setdefault("clear", s.add("clear", Pix(w, 16)))
+        self.pic(self.under, "lane off", tag, [s.when(mode, 0)])
+        frames = [Pix(w, 16, ox=x, oy=y - 17)]
+        for m in ["ONCE"] + [f"LOOP {n}" for n in range(1, 9)]:
+            p, z = Pix(w, 16, ox=x, oy=y - 17), f"{m}: TAP TO SLEEP"
+            t = tw(z) + 8
+            p.R(416 - t, y - 10, t, 9, k["acc"]); p.T(z, 416 - t / 2, y - 9, "#06140f", 1, "m")
+            frames.append(p)
+        self.film(self.under, "lane on", mode, frames)
+        blank = s.films_cache["clear"]
+        for lo, hi, to in ((0, 0, 2), (1, 9, 0)):
+            self.comp(self.cells, f"{s.p[mode].name} wake", ui.component_definition([], [self.button(blank, blank, to, 10, (0, 0, w, 16))], "00000000"),
+                      box(x, y - 17, w, 16), mode, [s.when(mode, lo, hi)])
 
 
-GLYPHS = {
-    'A': "01110 10001 10001 11111 10001 10001 10001", 'B': "11110 10001 10001 11110 10001 10001 11110",
-    'C': "01110 10001 10000 10000 10000 10001 01110", 'D': "11110 10001 10001 10001 10001 10001 11110",
-    'E': "11111 10000 10000 11110 10000 10000 11111", 'F': "11111 10000 10000 11110 10000 10000 10000",
-    'G': "01110 10001 10000 10111 10001 10001 01111", 'H': "10001 10001 10001 11111 10001 10001 10001",
-    'I': "01110 00100 00100 00100 00100 00100 01110", 'J': "00111 00010 00010 00010 00010 10010 01100",
-    'K': "10001 10010 10100 11000 10100 10010 10001", 'L': "10000 10000 10000 10000 10000 10000 11111",
-    'M': "10001 11011 10101 10101 10001 10001 10001", 'N': "10001 10001 11001 10101 10011 10001 10001",
-    'O': "01110 10001 10001 10001 10001 10001 01110", 'P': "11110 10001 10001 11110 10000 10000 10000",
-    'Q': "01110 10001 10001 10001 10101 10010 01101", 'R': "11110 10001 10001 11110 10100 10010 10001",
-    'S': "01111 10000 10000 01110 00001 00001 11110", 'T': "11111 00100 00100 00100 00100 00100 00100",
-    'U': "10001 10001 10001 10001 10001 10001 01110", 'V': "10001 10001 10001 10001 10001 01010 00100",
-    'W': "10001 10001 10001 10101 10101 10101 01010", 'X': "10001 10001 01010 00100 01010 10001 10001",
-    'Y': "10001 10001 01010 00100 00100 00100 00100", 'Z': "11111 00001 00010 00100 01000 10000 11111",
-    '0': "01110 10001 10011 10101 11001 10001 01110", '1': "00100 01100 00100 00100 00100 00100 01110",
-    '2': "01110 10001 00001 00010 00100 01000 11111", '3': "11111 00010 00100 00010 00001 10001 01110",
-    '4': "00010 00110 01010 10010 11111 00010 00010", '5': "11111 10000 11110 00001 00001 10001 01110",
-    '6': "00110 01000 10000 11110 10001 10001 01110", '7': "11111 00001 00010 00100 01000 01000 01000",
-    '8': "01110 10001 10001 01110 10001 10001 01110", '9': "01110 10001 10001 01111 00001 00010 01100",
-    ' ': "00000 00000 00000 00000 00000 00000 00000", '+': "00000 00100 00100 11111 00100 00100 00000",
-    '-': "00000 00000 00000 11111 00000 00000 00000", '%': "11000 11001 00010 00100 01000 10011 00011",
-    '.': "00000 00000 00000 00000 00000 01100 01100", '/': "00000 00001 00010 00100 01000 10000 00000",
-    ':': "00000 01100 01100 00000 01100 01100 00000", '!': "00100 00100 00100 00100 00100 00000 00100",
-    '*': "00000 10101 01110 11111 01110 10101 00000", '=': "00000 00000 11111 00000 11111 00000 00000",
-    '>': "10000 11000 11100 11110 11100 11000 10000", '<': "00001 00011 00111 01111 00111 00011 00001",
-    '[': "01110 01000 01000 01000 01000 01000 01110", ']': "01110 00010 00010 00010 00010 00010 01110",
-    '#': "01010 01010 11111 01010 11111 01010 01010", ',': "00000 00000 00000 00000 01100 00100 01000",
-    "'": "00100 00100 01000 00000 00000 00000 00000", '?': "01110 10001 00001 00010 00100 00000 00100",
-    '_': "00000 00000 00000 00000 00000 00000 11111", '^': "00100 01110 11111 00100 00100 00100 00100",
-    '(': "00010 00100 01000 01000 01000 00100 00010", ')': "01000 00100 00010 00010 00010 00100 01000",
-    '|': "00100 00100 00100 00100 00100 00100 00100", '@': "01110 10001 10111 10101 10111 10000 01111",
-    'x': "00000 00000 10001 01010 00100 01010 10001", '&': "01100 10010 10100 01000 10101 10010 01101",
-    '~': "00000 00000 01000 10101 00010 00000 00000", '"': "01010 01010 00000 00000 00000 00000 00000",
-}
-GLYPHS = {k: v.split() for k, v in GLYPHS.items()}
+# ---------------------------------------------------------------------------------------------------------------
+# The pages
+# ---------------------------------------------------------------------------------------------------------------
+def shapes():
+    """Every different set of Shape names with the (families, voice) that use it."""
+    out = []
+    for f, voices in enumerate(SHAPE):
+        for lane, sh in enumerate(voices):
+            for g in out:
+                if g[0] is sh and g[2] == lane and g[1][-1] == f - 1:
+                    g[1].append(f)
+                    break
+            else:
+                out.append((sh, [f], lane))
+    return out
 
 
-def pw(s, scale, gap=1):
-    """Pixel-text width."""
-    return 0 if not s else len(s) * (5 + gap) * scale - gap * scale
-
-
-def ptext(d, xy, s, scale, fill, anchor="lt", gap=1, shadow=None, sdx=None):
-    """5x7 pixel text. fill is a colour or a function(row 0..6, char index) -> colour. anchor: l/m/r + t/m/b."""
-    s = str(s)
-    s = "".join(c if c in GLYPHS else c.upper() if c.upper() in GLYPHS else " " for c in s)
-    w, h = pw(s, scale, gap), 7 * scale
-    x, y = xy
-    x -= {"l": 0, "m": w / 2, "r": w}[anchor[0]]
-    y -= {"t": 0, "m": h / 2, "b": h}[anchor[1]]
-    x, y = round(x), round(y)
-    passes = []
-    if shadow:
-        o = sdx if sdx is not None else max(1, scale // 2)
-        passes.append((o, o, lambda r, i: shadow))
-    passes.append((0, 0, fill if callable(fill) else (lambda r, i, f=fill: f)))
-    for ox, oy, f in passes:
-        cx = x
-        for i, c in enumerate(s):
-            for r, row in enumerate(GLYPHS[c]):
-                for col, bit in enumerate(row):
-                    if bit == "1":
-                        px, py = cx + col * scale + ox, y + r * scale + oy
-                        d.rectangle((px, py, px + scale - 1, py + scale - 1), fill=f(r, i))
-            cx += (5 + gap) * scale
-    return w
-
-
-def glow(im, radius, colour=None, strength=1.0):
-    """A soft glow of the opaque pixels of im, returned as a new layer."""
-    a = im.split()[3].filter(ImageFilter.GaussianBlur(radius))
-    if strength != 1.0:
-        a = a.point(lambda v: min(255, int(v * strength)))
-    g = Image.new("RGBA", im.size, colour or (255, 255, 255, 255))
-    g.putalpha(a)
+def play(s):
+    g = Page(s, "PLAY", "PICK A MACHINE AND PLAY")
+    k, b, w = g.k, g.bg, s.when
+    b.R(5, 23, 416, 41, "#2a2624"); b.R(5, 23, 1, 41, "#5f5a50"); b.R(420, 23, 1, 41, "#f0ecdf")
+    kids = []
+    for i in range(11):                             # the cartridge shelf
+        x, files = int(8 + i * 37.4), []
+        for on in (1, 0):
+            p = Pix(36, 40, "#2a2624", ox=x, oy=23)
+            y = 24 if on else 27
+            p.R(x, y, 36, 36, "#d9d4c6" if on else "#6d675c"); p.R(x, y, 36, 1, "#ffffff" if on else "#8f887a")
+            for j in range(5):
+                p.R(x + 5 + j * 6, y + 2, 2, 2, "#8f887a" if on else "#4d4842")
+            p.R(x + 2, y + 6, 32, 19, "#1a1c2c" if on else "#38342f"); machine(p, i, x + 6, y + 8, 1, None if on else "#38342f")
+            p.R(x + 1, y + 26, 34, 9, "#e2262b" if on else "#4d4842"); p.T(CHIP[i][0], x + 18, y + 27, "#ffffff" if on else "#cfc8b8", 1, "m")
+            files.append(s.add(f"cart {i} {'on' if on else 'off'}", p))
+        kids.append(g.button(*files, i, 11, (x - 8, 0, 36, 40)))
+    g.comp(g.cells, "machine shelf", ui.component_definition([], kids, "00000000"), box(8, 23, 410, 40), "chip")
+    b.R(5, 63, 416, 4, "#7a5a3a"); b.R(5, 63, 416, 1, "#b08a5c")
+    frames = []
+    for m in CHIP:
+        p = Pix(130, 7, ox=10, oy=70)
+        p.T(f"{m[1]} ({m[2]})", 10, 70, "#a3161b"); frames.append(p)
+        if tw(f"{m[1]} ({m[2]})") > 121:
+            raise ValueError(f"{m[1]}: name runs into the note count")
+    g.film(g.under, "machine name", "chip", frames)
+    for f, voices in enumerate(VOICE):
+        for lane, (name, n, what) in enumerate(voices):
+            at = [s.family(f), w("lane", lane)]
+            g.line(f"about {f} {lane}", f"{name}: {what}", 416, 70, k["band"], "r", at)
+            for two in (0, 1):
+                g.line(f"notes {n * (1 + two)}", f"UP TO {n * (1 + two)} NOTES" if n * (1 + two) > 1 else "ONE NOTE", 134, 70, k["band"],
+                       when=at + [w("stack", two), w("d_mono", 0)])
+    g.line("notes 1", "ONE NOTE", 134, 70, k["band"], when=[w("d_mono", 1)])
+    y1, y2, h = 81, 131, 47
+    g.wide("chip", X4[0], y1, h, "Q1", ws=[c[0] for c in CHIP])
+    g.wide("lane", X4[1], y1, h, ws=["", "", ""], say=False)
+    for f, voices in enumerate(VOICE):
+        g.texts(f"voice {f}", "lane", [v[0] for v in voices], X4[1] + 35, y1 + 15, 58, 18, k["val"], when=[s.family(f)])
+    lcd = g.wide("shape", X4[2], y1, h, pips=False, say=False)
+    for i, (sh, fams, lane) in enumerate(shapes()):
+        at = [s.family(*fams), w("lane", lane)]
+        if sh:
+            g.texts(f"shape {i}", "shape", sh[0], X4[2] + 35, y1 + 15, 58, 18, k["val"], when=at)
+            frames = []
+            for kind in sh[1]:
+                p = Pix(42, 7, ox=X4[2] + 44, oy=y1 + 36)
+                wave(p, kind, X4[2] + 44, y1 + 36, 42, 7, k["tx"]); frames.append(p)
+            g.film(g.under, f"shape wave {i}", "shape", frames, at)
+            # The shape lane, a DUTY sequence or the buzzer's own ENV shape plays instead of this knob: say where it is set.
+            own = [s.family(*fams), w("lane", lane)] if (fams[0], lane) in ((0, 0), (2, 1)) else None
+            if own:
+                g.tape(X4[2], y1, 97, h, ["SET ON CHIP"], own + [w("c_a", 1, 15)] + ([w("m_shape", 0)] if lane == 0 else []), lcd)
+            g.tape(X4[2], y1, 97, h, ["SET ON MACRO 2"], at + [w("m_shape", 1, 9)] + ([w("c_a", 0)] if (fams[0], lane) == (2, 1) else []), lcd)
+        else:
+            g.texts("shape fixed", "shape", ["FIXED"] * 4, X4[2] + 35, y1 + 15, 58, 18, k["val"], when=at)
+            g.tape(X4[2], y1, 97, h, ["HAS ONE SHAPE"], at, lcd)
+    g.wide("vol", X4[3], y1, h)
+    g.wide("level", X4[0], y2, h, "Q2")
+    lcd = g.wide("decay", X4[1], y2, h)
+    g.tape(X4[1], y2, 97, h, ["NOT ON CLICKS"], [s.family(7), w("lane", 2)], lcd)
+    lcd = g.wide("noise", X4[2], y2, h)
+    g.tape(X4[2], y2, 97, h, ["NOT THIS VOICE"], [[s.family(0, 1), w("lane", 0, 1)], [s.family(2, 3), w("lane", 0)],
+                                                  [s.family(4), w("lane", 0, 1)], [s.family(5, 6, 7, 8)]], lcd)
+    g.switch("stack", X4[3], y2, h, ("X1", "X2"), " ")
+    for i, pid in enumerate(("d_vel", "d_mono", "d_glide", "d_bounce")):
+        g.switch(pid, X4[i], 181, 26, ("OFF", "ON"), "Q3" if i == 0 else None)
+    g.frame(10, y1, 406, h, 1); g.frame(10, y2, 406, h, 1); g.frame(10, 181, 406, 26, 1)
     return g
 
 
-def rounded_shadow(base, box, radius, offset=6, blur=8, alpha=150):
-    sh = layer() if base.size == (W, H) else Image.new("RGBA", base.size, (0, 0, 0, 0))
-    x0, y0, x1, y1 = box
-    ImageDraw.Draw(sh).rounded_rectangle((x0 + offset // 2, y0 + offset, x1 + offset // 2, y1 + offset),
-                                         radius=radius, fill=(0, 0, 0, alpha))
-    base.alpha_composite(sh.filter(ImageFilter.GaussianBlur(blur)))
-
-
-def vgrad(w, h, top, bottom):
-    g = Image.new("RGBA", (1, h))
-    for y in range(h):
-        g.putpixel((0, y), mix(top, bottom, y / max(1, h - 1)))
-    return g.resize((w, h))
-
-
-def bevel(d, box, light, dark, face=None, width=2):
-    x0, y0, x1, y1 = box
-    if face:
-        d.rectangle(box, fill=face)
-    for i in range(width):
-        d.line((x0 + i, y1 - i, x0 + i, y0 + i, x1 - i, y0 + i), fill=light)
-        d.line((x0 + i, y1 - i, x1 - i, y1 - i, x1 - i, y0 + i), fill=dark)
-
-
-def screw(d, cx, cy, r=6, fill=(110, 110, 114, 255)):
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill, outline=(40, 40, 44, 255))
-    d.line((cx - r + 3, cy, cx + r - 3, cy), fill=(40, 40, 44, 255), width=2)
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Knobs (three families). Rendered 3x, rotated, then reduced.
-# ---------------------------------------------------------------------------------------------------------------
-KNOB_FRAMES = 127
-
-
-def knob_strip(size, style, frames=KNOB_FRAMES):
-    S = 3
-    R = size * S
-    c = R / 2
-    body = Image.new("RGBA", (R, R))
-    d = ImageDraw.Draw(body)
-    if style == "console":                      # chunky black console knob, red pointer
-        skirt, cap, ptr, knurl = (24, 24, 27), (52, 52, 57), (226, 38, 43), (70, 70, 76)
-        rs, rc = .47, .36
-    elif style == "tracker":                    # steel-blue bevel knob, yellow pointer
-        skirt, cap, ptr, knurl = (38, 46, 70), (120, 136, 178), (255, 224, 92), (82, 96, 134)
-        rs, rc = .46, .34
-    else:                                       # keygen: black glass inside a neon ring
-        skirt, cap, ptr, knurl = (14, 14, 20), (34, 34, 46), (255, 255, 255), (52, 52, 72)
-        rs, rc = .36, .28
-    d.ellipse((c - R * rs, c - R * rs, c + R * rs, c + R * rs), fill=skirt + (255,))
-    for k in range(48):                          # knurled skirt
-        a = math.radians(k * 7.5)
-        x0, y0 = c + math.sin(a) * R * (rs - .035), c - math.cos(a) * R * (rs - .035)
-        x1, y1 = c + math.sin(a) * R * (rs - .005), c - math.cos(a) * R * (rs - .005)
-        d.line((x0, y0, x1, y1), fill=knurl + (255,), width=S * 2)
-    cap_im = Image.new("RGBA", (R, R))
-    cd = ImageDraw.Draw(cap_im)
-    steps = 40
-    for i in range(steps):                       # domed cap: dark rim to lighter centre
-        t = i / steps
-        r = R * rc * (1 - t * .9)
-        col = mix(cap, tuple(min(255, v + 46) for v in cap), t ** 1.6)
-        cd.ellipse((c - r, c - r - t * R * .03, c + r, c + r - t * R * .03), fill=col + (255,))
-    body.alpha_composite(cap_im)
-    d = ImageDraw.Draw(body)
-    pl = R * (rc - .02)
-    d.rounded_rectangle((c - S * 3.2, c - pl, c + S * 3.2, c - pl * .35), radius=S * 3, fill=ptr + (255,))
-    if style == "keygen":
-        d.ellipse((c - S * 4, c - pl - S * 2, c + S * 4, c - pl + S * 6), fill=(255, 255, 255, 255))
-    # static highlight (does not rotate)
-    hl = Image.new("RGBA", (R, R))
-    ImageDraw.Draw(hl).ellipse((c - R * .22, c - R * .30, c + R * .10, c - R * .08), fill=(255, 255, 255, 40))
-    hl = hl.filter(ImageFilter.GaussianBlur(S * 4))
-    shadow = Image.new("RGBA", (R, R))
-    ImageDraw.Draw(shadow).ellipse((c - R * rs, c - R * rs + S * 5, c + R * rs, c + R * rs + S * 5), fill=(0, 0, 0, 150))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(S * 5))
-    strip = Image.new("RGBA", (size, size * frames))
-    for f in range(frames):
-        ang = -135 + 270 * f / (frames - 1)
-        fr = Image.new("RGBA", (R, R))
-        if style == "keygen":                    # value arc, copper-bar rainbow
-            ring = ImageDraw.Draw(fr)
-            box = (c - R * .47, c - R * .47, c + R * .47, c + R * .47)
-            ring.arc(box, 135, 405, fill=(40, 34, 58, 255), width=int(R * .07))
-            n = max(1, int(round((ang + 135) / 3)))
-            for k in range(n):
-                a0 = 135 + k * 3
-                hue = k / 90
-                col = hsv(.83 - .33 * hue, .85, 1.0)
-                ring.arc(box, a0, a0 + 3.6, fill=col, width=int(R * .07))
-        fr.alpha_composite(shadow)
-        fr.alpha_composite(body.rotate(-ang, resample=Image.Resampling.BICUBIC))
-        fr.alpha_composite(hl)
-        strip.paste(fr.resize((size, size), Image.Resampling.LANCZOS), (0, f * size))
-    return strip
-
-
-def hsv(h, s, v):
-    h = (h % 1.0) * 6
-    i = int(h)
-    f = h - i
-    p, q, t = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
-    r, g, b = [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i % 6]
-    return (int(r * 255), int(g * 255), int(b * 255), 255)
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Readouts: film strips of pixel text over a window that is painted into the background.
-# ---------------------------------------------------------------------------------------------------------------
-INTERVALS = ["ROOT", "MIN 2", "MAJ 2", "MIN 3", "MAJ 3", "4TH", "TRITONE", "5TH", "MIN 6", "MAJ 6", "MIN 7",
-             "MAJ 7", "OCTAVE"]
-
-
-def interval(v):
-    a = abs(v)
-    if a == 24:
-        return "2 OCT" + (" DN" if v < 0 else "")
-    name = INTERVALS[a % 12] if a < 12 or a % 12 else "OCTAVE"
-    if a > 12:
-        name = "8VA+" + name
-    return name + (" DN" if v < 0 and a else "")
-
-
-def serial_key(v):
-    if v == 0:
-        return "INSERT SERIAL"
-    a = (v * 7919 + 0x1A2B) & 0xFFFF
-    b = (v * 104729 ^ 0xC0DE) & 0xFFFF
-    return f"GC18-{a:04X}-{b:04X}"
-
-
-def readout_texts(pid):
-    """Frame texts for a readout: one entry per frame, frame k = normalised k/(n-1)."""
-    if pid in MODE_IDS:
-        return [m.upper() for m in MODES]
-    lo, hi, steps, _ = RANGES[pid]
-    n = steps or 101
-    vals = [lo + (hi - lo) * k / (n - 1) for k in range(n)]
-    vals = [int(round(v)) for v in vals]
-    if pid in ("vol", "k_pwm", "k_flt", "b_clock", "b_data", "b_row", "b_tick", "b_gate", "b_bleed", "reso"):
-        return [f"{v}%" for v in vals]
-    if pid == "echo":
-        return ["OFF" if v == 0 else f"{v}%" for v in vals]
-    if pid == "echo_fb":
-        return ["AUTO" if v == 0 else f"{v}%" for v in vals]
-    if pid == "echo_dmp":
-        return ["OFF" if v == 0 else f"{v}%" for v in vals]
-    if pid == "crush":
-        return ["OFF" if v == 0 else f"{16 - v} BIT" for v in vals]
-    if pid == "dsamp":
-        return ["OFF" if v == 0 else f"/{v + 1}" for v in vals]
-    if pid == "cutoff":
-        out = []
-        for v in vals:
-            hz = 40 * 450 ** (v / 100)
-            out.append("OPEN" if v >= 100 else f"{hz / 1000:.1f}K" if hz >= 1000 else f"{int(hz)}HZ")
-        return out
-    if pid in ("decay", "vib"):
-        return ["OFF" if v == 0 else str(v) for v in vals]
-    if pid == "shape":
-        return [f"#{v + 1}" for v in vals]
-    if pid == "length":
-        return [f"{v} ROW" + ("S" if v > 1 else "") for v in vals]
-    if pid in VOL_STEPS:
-        return [str(v) for v in vals]
-    if pid in SHAPE_STEPS:
-        return [f"#{v + 1}" for v in vals]
-    if pid in PITCH_STEPS:
-        return [("+" if v > 0 else "") + (f"{v:02d}" if v >= 0 else f"-{-v:02d}") for v in vals]
-    if pid == "m_speed":
-        return [f"{v} TK" for v in vals]
-    if pid in ("ticks", "k_time", "echo_t"):
-        return [f"{v} TK" for v in vals]
-    if pid in ("s1", "s2", "s3", "s4"):
-        return [("+" if v > 0 else "") + (f"{v:02d}" if v >= 0 else f"-{-v:02d}") for v in vals]
-    if pid == "k_serial":
-        return ["---" if v == 0 else f"{v:03d}" for v in vals]
-    return [str(v) for v in vals]
-
-
-def lcd_strip(lines_per_frame, w, h, glow_colour, glow_r=3):
-    """lines_per_frame: list (one per frame) of [(text, scale, colour_or_fn, y_centre)]."""
-    strip = Image.new("RGBA", (w, h * len(lines_per_frame)))
-    for k, lines in enumerate(lines_per_frame):
-        fr = Image.new("RGBA", (w, h))
-        d = ImageDraw.Draw(fr)
-        for s, scale, colour, yc in lines:
-            while scale > 1 and pw(s, scale) > w - 8:
-                scale -= 1
-            ptext(d, (w / 2, yc), s, scale, colour, anchor="mm")
-        g = glow(fr, glow_r, glow_colour, 1.4)
-        out = Image.new("RGBA", (w, h))
-        out.alpha_composite(g)
-        out.alpha_composite(fr)
-        strip.paste(out, (0, k * h))
-    return strip
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Buttons
-# ---------------------------------------------------------------------------------------------------------------
-def pill(w, h, caption, on):
-    """Rubber console pill (the SELECT / START family). On = red glow inside the recess."""
-    S = 3
-    im = Image.new("RGBA", (w * S, h * S))
-    d = ImageDraw.Draw(im)
-    r = h * S // 2
-    d.rounded_rectangle((0, 0, w * S - 1, h * S - 1), radius=r, fill=(28, 28, 30, 255))
-    body = (226, 38, 43) if on else (72, 72, 78)
-    top = (246, 92, 86) if on else (98, 98, 106)
-    d.rounded_rectangle((S * 3, S * 3, w * S - S * 4, h * S - S * 4), radius=r - S * 3, fill=body + (255,))
-    d.rounded_rectangle((S * 6, S * 4, w * S - S * 7, h * S // 2), radius=r - S * 6, fill=top + (120,))
-    im = im.resize((w, h), Image.Resampling.LANCZOS)
-    d = ImageDraw.Draw(im)
-    scale = 2
-    ptext(d, (w / 2 + 1, h / 2 + 1), caption, scale, (255, 255, 255, 255) if on else (196, 196, 204, 255),
-          anchor="mm", shadow=(0, 0, 0, 160) if on else None)
-    return im
-
-
-def tracker_button(w, h, caption, on, icon=None):
-    im = Image.new("RGBA", (w, h))
-    d = ImageDraw.Draw(im)
-    if on:
-        bevel(d, (0, 0, w - 1, h - 1), (30, 36, 58, 255), (170, 186, 226, 255), (66, 80, 122, 255), 3)
-        ink = (255, 224, 92, 255)
-    else:
-        bevel(d, (0, 0, w - 1, h - 1), (170, 186, 226, 255), (30, 36, 58, 255), (96, 110, 152, 255), 3)
-        ink = (232, 236, 248, 255)
-    o = 1 if on else 0
-    if icon == "play":
-        ptext(d, (w / 2 + o, h / 2 + o), ("> " if on else "") + caption, 3, ink, anchor="mm", shadow=(20, 24, 40, 255))
-    else:
-        sc = 3 if pw(caption, 3) < w - 12 else 2
-        ptext(d, (w / 2 + o, h / 2 + o), caption, sc, ink, anchor="mm", shadow=(20, 24, 40, 255))
-    return im
-
-
-def crt_line(w, h, name, info, on):
-    im = Image.new("RGBA", (w, h))
-    d = ImageDraw.Draw(im)
-    green, dim, black = (124, 255, 154, 255), (58, 140, 84, 255), (6, 22, 10, 255)
-    if on:
-        d.rectangle((0, 2, w - 1, h - 3), fill=green)
-        ptext(d, (8, h / 2), ">", 2, black, anchor="lm")
-        ptext(d, (28, h / 2), name, 3, black, anchor="lm")
-        ptext(d, (w - 8, h / 2), info, 2, black, anchor="rm")
-    else:
-        ptext(d, (28, h / 2), name, 3, dim, anchor="lm")
-        ptext(d, (w - 8, h / 2), info, 2, (40, 96, 58, 255), anchor="rm")
-    if on:                                       # phosphor bloom
-        g = glow(im, 5, (124, 255, 154, 255), .6)
-        out = Image.new("RGBA", (w, h))
-        out.alpha_composite(g)
-        out.alpha_composite(im)
-        return out
-    return im
-
-
-def dip_switch(w, h, on):
-    """One DIP slot: dark recess, white slider. ON = slider up (toward the printed ON)."""
-    S = 3
-    im = Image.new("RGBA", (w * S, h * S))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, w * S - 1, h * S - 1), radius=S * 5, fill=(10, 24, 60, 255))
-    d.rounded_rectangle((S * 4, S * 4, w * S - S * 5, h * S - S * 5), radius=S * 4, fill=(16, 36, 84, 255))
-    sh = h * S * .42
-    y0 = S * 8 if on else h * S - S * 8 - sh
-    d.rounded_rectangle((S * 8, y0 + S * 3, w * S - S * 9, y0 + sh + S * 3), radius=S * 4, fill=(0, 0, 0, 120))
-    d.rounded_rectangle((S * 8, y0, w * S - S * 9, y0 + sh), radius=S * 4, fill=(246, 244, 236, 255))
-    for k in range(4):
-        yy = y0 + sh * (.3 + k * .13)
-        d.line((S * 16, yy, w * S - S * 17, yy), fill=(196, 194, 186, 255), width=S * 2)
-    return im.resize((w, h), Image.Resampling.LANCZOS)
-
-
-def cartridge_strip(w, h):
-    """The Chip cell: the cartridge in the slot, one label per chip."""
-    labels = [((196, 40, 44), "2A03", "NTSC"), ((214, 110, 32), "2A07", "PAL"), ((122, 140, 46), "POCKET", "DMG"),
-              ((120, 60, 160), "POCKET", "CGB"), ((40, 92, 176), "3-8910", "PSG"), ((24, 132, 128), "76489", "PSG"),
-              ((12, 12, 16), "KEYGEN", "4CH"), ((26, 34, 96), "2612", "FM"), ((132, 100, 64), "6581", "SID"),
-              ((84, 86, 92), "BEEPER", "1-BIT"), ((66, 132, 52), "BLOCK", "25")]
-    strip = Image.new("RGBA", (w, h * len(labels)))
-    for k, (colour, top, bottom) in enumerate(labels):
-        S = 3
-        im = Image.new("RGBA", (w * S, h * S))
-        d = ImageDraw.Draw(im)
-        bx0, by0, bx1, by1 = S * 10, S * 4, w * S - S * 10, h * S - S * 2
-        d.rounded_rectangle((bx0 + S * 3, by0 + S * 5, bx1 + S * 3, by1 + S * 2), radius=S * 6, fill=(0, 0, 0, 110))
-        d.rounded_rectangle((bx0, by0, bx1, by1), radius=S * 6, fill=(74, 74, 80, 255))
-        d.rectangle((bx0, by0 + S * 6, bx1, by0 + S * 26), fill=(64, 64, 70, 255))
-        for gx in range(bx0 + S * 10, bx1 - S * 8, S * 9):          # grip ridges
-            d.rectangle((gx, by0 + S * 9, gx + S * 4, by0 + S * 23), fill=(52, 52, 58, 255))
-        lx0, ly0, lx1, ly1 = bx0 + S * 9, by0 + S * 34, bx1 - S * 9, by1 - S * 12
-        d.rounded_rectangle((lx0, ly0, lx1, ly1), radius=S * 3, fill=colour + (255,))
-        im = im.resize((w, h), Image.Resampling.LANCZOS)
-        d = ImageDraw.Draw(im)
-        lx0, ly0, lx1, ly1 = lx0 // S, ly0 // S, lx1 // S, ly1 // S
-        if top == "KEYGEN":                       # copper bars on the label
-            for i in range(ly0 + 2, ly1 - 1, 2):
-                c = hsv((i - ly0) / (ly1 - ly0) * .8 + .55, .8, .55)
-                d.line((lx0 + 2, i, lx1 - 2, i), fill=c)
-        ink = (255, 255, 255, 255)
-        ptext(d, ((lx0 + lx1) / 2, ly0 + 14), "CHIP//CORE", 1, (255, 255, 255, 200), anchor="mm")
-        sc = 3 if pw(top, 3) <= lx1 - lx0 - 10 else 2
-        ptext(d, ((lx0 + lx1) / 2, (ly0 + ly1) / 2 + 2), top, sc, ink, anchor="mm", shadow=(0, 0, 0, 150))
-        ptext(d, ((lx0 + lx1) / 2, ly1 - 12), bottom, 2, (255, 255, 255, 220), anchor="mm")
-        strip.paste(im, (0, k * h))
-    return strip
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Shared header
-# ---------------------------------------------------------------------------------------------------------------
-def chrome(r, i):
-    return [(255, 255, 255), (236, 238, 246), (206, 210, 226), (150, 156, 184), (214, 196, 160), (246, 222, 170),
-            (255, 246, 214)][r] + (255,)
-
-
-def logo(d, x, y, scale, slash=(226, 38, 43, 255)):
-    w = 0
-    for part, fill in (("CHIP", chrome), ("//", slash), ("CORE", chrome)):
-        w += ptext(d, (x + w, y), part, scale, fill, shadow=(0, 0, 0, 200), sdx=scale) + scale
-    return w
-
-
-_GREASY = None
-
-
-def greasy_alpha(w=None, h=None):
-    """The Greasy.wtf logo (dripping Greasy script and the .wtf crate) as an L mask, w pixels wide or h tall. It comes
-    from greasy_wtf.png beside this file, so the panel shows through the crate's lattice."""
-    global _GREASY
-    if _GREASY is None:
-        _GREASY = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greasy_wtf.png")).convert("L")
-    if h is None:
-        h = w * _GREASY.height / _GREASY.width
-    h = max(1, int(round(h)))
-    w = max(1, int(round(_GREASY.width * h / _GREASY.height)))
-    return _GREASY.resize((w, h), Image.LANCZOS)
-
-
-def greasy_mark(im, x, y, h, col, a=255, anchor="lt"):
-    """Our mark, the Greasy.wtf logo, h pixels tall in one ink col, laid on im (RGB or RGBA). anchor is two letters,
-    l/m/r then t/m/b, for the point x, y. Returns the box it took (x0, y0, w, h)."""
-    m = greasy_alpha(h=h)
-    w, h = m.size
-    if a < 255:
-        m = m.point(lambda v: v * a // 255)
-    x0 = int(round(x - {"l": 0, "m": w / 2, "r": w}[anchor[0]]))
-    y0 = int(round(y - {"t": 0, "m": h / 2, "b": h}[anchor[1]]))
-    if im.mode == "RGBA":
-        lay = Image.new("RGBA", (w, h), tuple(col[:3]) + (0,))
-        lay.putalpha(m)
-        im.alpha_composite(lay, (x0, y0))
-    else:
-        im.paste(tuple(col[:3]), (x0, y0, x0 + w, y0 + h), m)
-    return x0, y0, w, h
-
-
-def header(im, title, subtitle, dark=(20, 20, 23)):
-    d = ImageDraw.Draw(im)
-    im.alpha_composite(vgrad(W, 64, dark + (255,), tuple(max(0, v - 8) for v in dark) + (255,)), (0, 0))
-    d.line((0, 63, W, 63), fill=(0, 0, 0, 255), width=2)
-    d.line((0, 65, W, 65), fill=(255, 255, 255, 24))
-    logo(d, 24, 14, 4)
-    d.line((356, 16, 356, 50), fill=(70, 70, 78, 255), width=2)
-    ptext(d, (378, 18), title, 3, (238, 236, 230, 255))
-    text(d, (379, 50), subtitle, 16, (150, 150, 160, 255))
-    # our mark: the Greasy.wtf logo in the red of the logo's slash, right-aligned before the power LED
-    greasy_mark(im, W - 40, 33, 42, (226, 38, 43), anchor="rm")
-    d = ImageDraw.Draw(im)
-    d.ellipse((W - 26, 26, W - 14, 38), fill=(226, 38, 43, 255))         # power LED
-    led = layer()
-    ImageDraw.Draw(led).ellipse((W - 30, 22, W - 10, 42), fill=(255, 60, 60, 120))
-    im.alpha_composite(led.filter(ImageFilter.GaussianBlur(4)))
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Page backgrounds and their widget plans.
-#   plan entries: dict(pid, cell=(x,y,w,h), knob=(asset, rect) | None, readout=(asset, rect) | None,
-#                      buttons=[(on, off, rect, id, n)], overlay=name)
-# ---------------------------------------------------------------------------------------------------------------
-PLASTIC = (204, 200, 190)
-INK = (40, 40, 44, 255)
-
-
-def main_page(params, assets):
-    im = Image.new("RGBA", (W, H), (16, 16, 18, 255))
-    # console deck: warm grey plastic with a dark ribbed band at the back
-    im.alpha_composite(vgrad(W, H - 64, (212, 208, 198, 255), (186, 182, 172, 255)), (0, 64))
-    d = ImageDraw.Draw(im)
-    header(im, "SOUND SYSTEM", "Pick a chip on the screen, then shape its voice")
-    d = ImageDraw.Draw(im)
-    # CRT monitor
-    rounded_shadow(im, (20, 78, 404, 612), 22, 8, 10, 170)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((20, 78, 404, 612), radius=22, fill=(44, 44, 48, 255))
-    d.rounded_rectangle((24, 82, 400, 608), radius=20, outline=(70, 70, 76, 255), width=2)
-    sx0, sy0, sx1, sy1 = 40, 96, 384, 520
-    scr = Image.new("RGBA", (sx1 - sx0, sy1 - sy0), (6, 20, 10, 255))
-    sd = ImageDraw.Draw(scr)
-    for y in range(0, sy1 - sy0, 3):
-        sd.line((0, y, sx1 - sx0, y), fill=(0, 0, 0, 90))
-    vign = Image.new("L", scr.size, 0)
-    ImageDraw.Draw(vign).rounded_rectangle((14, 14, scr.width - 14, scr.height - 14), radius=40, fill=255)
-    vign = vign.filter(ImageFilter.GaussianBlur(22))
-    dark = Image.new("RGBA", scr.size, (0, 0, 0, 200))
-    dark.putalpha(Image.eval(vign, lambda v: 200 - int(v * 200 / 255)))
-    scr.alpha_composite(dark)
-    sd = ImageDraw.Draw(scr)
-    green = (124, 255, 154, 255)
-    ptext(sd, (scr.width / 2, 22), "SELECT SOUND CHIP", 2, green, anchor="mm")
-    sd.line((18, 38, scr.width - 18, 38), fill=(58, 140, 84, 255), width=2)
-    ptext(sd, (scr.width / 2, scr.height - 22), "TAP A LINE  *  Q-LINK 6", 2, (58, 140, 84, 255), anchor="mm")
-    mask = Image.new("L", scr.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, scr.width - 1, scr.height - 1), radius=26, fill=255)
-    im.paste(scr, (sx0, sy0), mask)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((sx0 - 2, sy0 - 2, sx1 + 2, sy1 + 2), radius=28, outline=(18, 18, 20, 255), width=4)
-    gl = layer()                                  # glass highlight
-    ImageDraw.Draw(gl).rounded_rectangle((sx0 + 16, sy0 + 10, sx1 - 120, sy0 + 70), radius=24, fill=(255, 255, 255, 18))
-    im.alpha_composite(gl.filter(ImageFilter.GaussianBlur(6)))
-    d = ImageDraw.Draw(im)
-    ptext(d, (44, 556), "CHIP//CORE", 2, (150, 150, 158, 255))
-    text(d, (45, 586), "COLOUR MONITOR  •  MODEL GC-18", 15, (130, 130, 138, 255))
-    for i in range(6):                            # speaker grille
-        d.rounded_rectangle((268 + i * 18, 548, 278 + i * 18, 594), radius=4, fill=(26, 26, 28, 255))
-    # CRT menu lines (radio buttons bound to Chip)
-    menu = []
-    info = ["1.79M", "1.66M", "4.19M", "4.19M", "2.00M", "3.58M", "50HZ", "7.67M", "0.99M", "1 BIT", "20 TPS"]
-    names = ["2A03 NTSC", "2A07 PAL", "POCKET DMG", "POCKET CGB", "3-8910", "76489", "KEYGEN", "2612 FM", "6581",
-             "BEEPER", "BLOCK 25"]
-    n = len(names)
-    lw, lh = sx1 - sx0 - 24, 31
-    for k in range(n):
-        on, off = f"crt_{k}_on.png", f"crt_{k}_off.png"
-        assets[on], assets[off] = crt_line(lw, lh, names[k], info[k], True), crt_line(lw, lh, names[k], info[k], False)
-        menu.append((on, off, (sx0 + 12, sy0 + 44 + k * 32, lw, lh), k, n))
-    # Q-Link rows on the right
-    xs, cw, ys, ch = (424, 636, 848, 1060), 198, (98, 374), 230
-    for r, (y, title) in enumerate(zip(ys, ("VOICE", "HARDWARE"))):
-        ptext(d, (426, y - 16), title, 2, (70, 68, 64, 255), anchor="lm")
-        ptext(d, (1256, y - 16), f"Q-LINK BANK {r + 1}", 2, (120, 116, 108, 255), anchor="rm")
-    plan = []
-    knob, kr = "knob_console.png", 112
-    for i, pid in enumerate(ids_of("MAIN")):
-        x, y = xs[i % 4], ys[i // 4]
-        cell = (x, y, cw, ch)
-        # recessed plate
-        d.rounded_rectangle((x, y, x + cw - 1, y + ch - 1), radius=10, fill=(178, 174, 164, 255))
-        d.rounded_rectangle((x + 2, y + 2, x + cw - 3, y + ch - 3), radius=9, fill=(196, 192, 182, 255),
-                            outline=(160, 156, 146, 255))
-        d.line((x + 10, y + 2, x + cw - 11, y + 2), fill=(232, 228, 218, 255), width=2)
-        name = params[pid].name.upper()
-        ptext(d, (x + 14, y + 20), name, 2, INK, anchor="lm")
-        text(d, (x + cw - 12, y + 20), f"{params[pid].index:02d}", 15, (128, 124, 116, 255), anchor="rm")
-        entry = dict(pid=pid, cell=cell, overlay="knob overlay")
-        if pid in ("vol", "level", "shape", "decay", "noise"):
-            kx, ky = x + (cw - kr) // 2, y + 40
-            # printed scale around the knob
-            for t in range(11):
-                a = math.radians(-135 + 27 * t)
-                cx, cy = kx + kr / 2, ky + kr / 2
-                r0, r1 = kr / 2 + 4, kr / 2 + (11 if t in (0, 5, 10) else 8)
-                d.line((cx + math.sin(a) * r0, cy - math.cos(a) * r0, cx + math.sin(a) * r1, cy - math.cos(a) * r1),
-                       fill=INK, width=2)
-            lx0, ly0 = x + 22, y + ch - 58
-            d.rounded_rectangle((lx0, ly0, x + cw - 23, y + ch - 14), radius=6, fill=(14, 26, 16, 255),
-                                outline=(120, 116, 108, 255), width=2)
-            entry["knob"] = (knob, (kx - x, ky - y, kr, kr))
-            entry["readout"] = (f"lcd_{pid}.png", (lx0 - x + 4, ly0 - y + 3, cw - 52, 38))
-            assets.setdefault(f"lcd_{pid}.png", lcd_strip([[(t, 4, (124, 255, 154, 255), 19)]
-                                                          for t in readout_texts(pid)], cw - 52, 38,
-                                                         (60, 255, 120, 255), 3))
-        elif pid == "chip":
-            entry["knob"] = ("cart_strip.png", ((cw - 160) // 2, 38, 160, 184))
-            entry["drag"] = "Vertical"
-        elif pid in ("lane", "stack"):
-            opts = params[pid].choices
-            n = len(opts)
-            bw, bh = 158, 42
-            top = y + 52 if n == 3 else y + 74
-            btns = []
-            for k, o in enumerate(opts):
-                on, off = f"pill_{pid}_{k}_on.png", f"pill_{pid}_{k}_off.png"
-                assets[on], assets[off] = pill(bw, bh, o.upper(), True), pill(bw, bh, o.upper(), False)
-                btns.append((on, off, ((cw - bw) // 2, top - y + k * (bh + 16), bw, bh), k, n))
-            entry["buttons"] = btns
-            entry["overlay"] = None
-            hint = "Which channel the keys play" if pid == "lane" else "One chip, or two stacked"
-            text(d, (x + cw / 2, y + ch - 14), hint, 14, (110, 106, 98, 255), anchor="mm")
-        plan.append(entry)
-    rects = [f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}" for y in ys]
-    extra = [dict(pid="chip", cell=(sx0, sy0, sx1 - sx0, sy1 - sy0), buttons=[(a, b, (r[0] - sx0, r[1] - sy0, r[2], r[3]), k, n)
-                                                                         for a, b, r, k, n in menu],
-                  overlay=None, focus=False)]
-    return im, plan, extra, rects
-
-
-def arp_page(params, assets):
-    """The pattern editor, three Q-Link rows: pitch table, replay clock, chord arp + vibrato."""
-    face, light, darkc = (74, 86, 124, 255), (150, 166, 210, 255), (18, 22, 36, 255)
-    yellow, pale = (255, 224, 92, 255), (200, 210, 236, 255)
-    im = Image.new("RGBA", (W, H), (32, 38, 60, 255))
-    header(im, "ARPEGGIATOR", "Old chips had 3 or 4 channels: chords were notes taking turns, one per tick", (22, 26, 42))
-    d = ImageDraw.Draw(im)
-    xs, cw = (30, 339, 649, 958), 292
-    ys, chs = (92, 286, 456), (172, 150, 158)
-    for r, (y, title) in enumerate(zip(ys, ("PITCH TABLE", "REPLAY CLOCK", "CHORD ARP AND VIBRATO"))):
-        ptext(d, (32, y - 12), title, 2, yellow, anchor="lm")
-        ptext(d, (1250, y - 12), f"Q-LINK BANK {r + 1}", 2, light, anchor="rm")
-    fader_h = chs[0] - 50
-    assets["fader_step.png"] = fader_strip(64, fader_h)
-    hints = {"length": "ROWS IN THE TABLE", "ticks": "TICKS PER STEP", "vib": "DEPTH / 8 SEMI", "vib_spd": "TRACKER SPEED"}
-    plan = []
-    for i, pid in enumerate(ids_of("ARP")):
-        x, y, ch = xs[i % 4], ys[i // 4], chs[i // 4]
-        bevel(d, (x, y, x + cw - 1, y + ch - 1), light, darkc, face, 3)
-        bevel(d, (x + 8, y + 7, x + cw - 9, y + 31), darkc, light, (52, 62, 94, 255), 2)
-        entry = dict(pid=pid, cell=(x, y, cw, ch), overlay="knob overlay")
-        if pid.startswith("s") and len(pid) == 2:
-            n = int(pid[1])
-            ptext(d, (x + 18, y + 19), f"ROW {n - 1:02d}", 2, (255, 255, 255, 255), anchor="lm")
-            ptext(d, (x + cw - 18, y + 19), f"STEP {n}", 2, light, anchor="rm")
-            px0, py0, px1, py1 = x + 98, y + 40, x + cw - 14, y + ch - 10
-            d.rectangle((px0, py0, px1, py1), fill=(6, 8, 14, 255))
-            bevel(d, (px0, py0, px1, py1), darkc, light, None, 2)
-            fx0 = x + 16
-            d.rectangle((fx0, y + 40, fx0 + 70, y + ch - 10), fill=(24, 28, 44, 255))
-            bevel(d, (fx0, y + 40, fx0 + 70, y + ch - 10), darkc, light, None, 2)
-            for t in range(9):
-                yy = y + 48 + t * (ch - 66) / 8
-                d.line((fx0 + 6, yy, fx0 + (20 if t % 4 else 26), yy), fill=light, width=2)
-            entry["knob"] = ("fader_step.png", (fx0 - x + 3, 44, 64, fader_h))
-            entry["drag"] = "Vertical"
-            entry["overlay"] = "pitch overlay"
-            rw, rh = px1 - px0 - 8, py1 - py0 - 8
-            entry["readout"] = (f"step_{pid}.png", (px0 - x + 4, py0 - y + 4, rw, rh))
-            frames = []
-            for t, v in zip(readout_texts(pid), range(-24, 25)):
-                col = yellow if v else (232, 236, 248, 255)
-                frames.append([(t, 6, col, rh * .42), (interval(v), 2, (150, 220, 255, 255), rh * .84)])
-            assets[f"step_{pid}.png"] = lcd_strip(frames, rw, rh, (255, 200, 60, 255), 3)
-        else:
-            ptext(d, (x + 18, y + 19), params[pid].name.upper(), 2, (255, 255, 255, 255), anchor="lm")
-            ptext(d, (x + cw - 18, y + 19), f"{params[pid].index:02X}", 2, light, anchor="rm")
-            if pid in hints:
-                kr = 92
-                entry["knob"] = ("knob_tracker_s.png", (16, 40, kr, kr))
-                wx0, wy0, wx1 = x + 124, y + 54, x + cw - 16
-                d.rectangle((wx0, wy0, wx1, wy0 + 56), fill=(6, 8, 14, 255))
-                bevel(d, (wx0, wy0, wx1, wy0 + 56), darkc, light, None, 2)
-                entry["readout"] = (f"lcd_{pid}.png", (wx0 - x + 4, wy0 - y + 4, wx1 - wx0 - 8, 48))
-                assets[f"lcd_{pid}.png"] = lcd_strip([[(t, 4, yellow, 24)] for t in readout_texts(pid)],
-                                                     wx1 - wx0 - 8, 48, (255, 200, 60, 255), 3)
-                ptext(d, (x + cw / 2 + 50, y + ch - 18), hints[pid], 1, pale, anchor="mm")
-            elif pid in ("clock", "arp_mode", "arp_ord"):
-                opts = {"clock": ["PAL", "NTSC", "HOST", "FAST", "GAME", "10 HZ"],
-                        "arp_mode": ["TABLE", "CHORD", "CHORD x2", "CHORD x3"],
-                        "arp_ord": ["UP", "DOWN", "UP/DN", "PLAYED", "RANDOM"]}[pid]
-                cols = 3 if len(opts) != 4 else 2
-                rows = (len(opts) + cols - 1) // cols
-                gap = 6
-                bw = (cw - 24 - gap * (cols - 1)) // cols
-                bh = (ch - 50 - gap * (rows - 1)) // rows
-                btns = []
-                for k, o in enumerate(opts):
-                    on, off = f"trk_{pid}_{k}_on.png", f"trk_{pid}_{k}_off.png"
-                    assets[on], assets[off] = tracker_button(bw, bh, o, True), tracker_button(bw, bh, o, False)
-                    btns.append((on, off, (12 + (k % cols) * (bw + gap), 40 + (k // cols) * (bh + gap), bw, bh), k, len(opts)))
-                entry["buttons"], entry["overlay"] = btns, None
-            else:  # run
-                on, off = "trk_run_on.png", "trk_run_off.png"
-                assets[on], assets[off] = tracker_button(260, 64, "PLAYING", True, "play"), \
-                    tracker_button(260, 64, "STOPPED", False, "play")
-                entry["buttons"], entry["overlay"] = [(on, off, (16, 40, 260, 64), 1, 1)], None
-                ptext(d, (x + cw / 2, y + ch - 26), "ON = TABLE OR CHORD ARP", 1, pale, anchor="mm")
-                ptext(d, (x + cw / 2, y + ch - 12), "OFF = PLAIN NOTES", 1, light, anchor="mm")
-        plan.append(entry)
-    rects = [f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}" for y, ch in zip(ys, chs)]
-    return im, plan, [], rects
-
-
-def starfield(im, seed, box, n):
-    rnd = random.Random(seed)
-    d = ImageDraw.Draw(im)
-    x0, y0, x1, y1 = box
-    for _ in range(n):
-        x, y = rnd.randint(x0, x1), rnd.randint(y0, y1)
-        b = rnd.choice((60, 90, 130, 180, 255))
-        if b == 255 and rnd.random() < .3:
-            d.line((x - 2, y, x + 2, y), fill=(255, 255, 255, 160))
-            d.line((x, y - 2, x, y + 2), fill=(255, 255, 255, 160))
-        d.point((x, y), fill=(b, b, min(255, b + 30), 255))
-
-
-CHIP_INFO = {   # what each chip is, in one line for the CHIP page (UI only)
-    "2A03 NTSC": "2 PULSES + TRIANGLE + NOISE. TONE = PULSES, COLOR = TRIANGLE, NOISE = NOISE",
-    "2A07 PAL": "THE SAME CHIP ON A PAL CLOCK: A LITTLE FLATTER, A LITTLE SLOWER",
-    "Pocket DMG": "2 PULSES + 4-BIT WAVE RAM + NOISE. COLOR = WAVE CHANNEL",
-    "Pocket CGB": "THE COLOUR HANDHELD: SAME CHANNELS, CLEANER OUTPUT",
-    "3-8910": "3 SQUARES, ONE SHARED NOISE, ONE SHARED ENVELOPE. COLOR = BUZZER",
-    "76489": "3 SQUARES + NOISE, NO ENVELOPE AT ALL. THE PLAINEST CHIP",
-    "Keygen": "4-CHANNEL TRACKER SYNTH, WAVES REBUILT EVERY TICK. NOISE = DRUMS",
-    "2612 FM": "4-OPERATOR FM, 9-BIT DAC. COLOR = CH3 METAL, NOISE = DAC DRUMS",
-    "6581": "3 VOICES, ADSR, ONE RESONANT FILTER. COLOR = COMBINED WAVES",
-    "Beeper": "ONE BIT, NO VOLUME. TONE = NOTES TAKE TURNS, COLOR = PIN PULSES",
-    "Block 25": "25-KEY NOTE BLOCKS ON 20 HZ GAME TICKS. NOTES RING, KEYS DON'T STOP THEM",
-}
-
-
-def chip_controls():
-    path = PROJECT / "build/chip_controls.json"
-    if not path.is_file():
-        raise SystemExit("Missing build/chip_controls.json: run tools/build_all.py (it builds tools/dump_controls.cpp).")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if [c["name"] for c in data["chips"]] != CHIPS:
-        raise ValueError("build/chip_controls.json chip list differs from make_skin.CHIPS")
-    return data
-
-
-def chip_enable(chips_of_family, n, chip):
-    """Handle that is valid only while Chip (its handle) is one of these (contiguous) choices."""
-    lo, hi = min(chips_of_family), max(chips_of_family)
-    if hi - lo + 1 != len(chips_of_family):
-        raise ValueError("a register family must be contiguous chips")
-    return f"IndexedEnabling/{lo}/{n}/{chip}" if lo == hi else f"RangedEnabling/{lo}/{hi}/{n}/{chip}"
-
-
-def chip_page(params, assets):
-    """The keygen window, now the CHIP page: the eight registers follow the selected chip."""
-    data = chip_controls()
-    fams = data["families"]
-    chips_of = {}
-    for k, c in enumerate(data["chips"]):
-        chips_of.setdefault(c["family"], []).append(k)
-    nchips = len(CHIPS)
-    im = Image.new("RGBA", (W, H), (4, 4, 10, 255))
-    starfield(im, 18, (0, 0, W, H), 520)
-    d = ImageDraw.Draw(im)
-    for hue, yc in [(0.00, 12), (0.08, 30), (0.58, 50), (0.75, 68)]:          # copper bars behind the logo
-        for k in range(-7, 8):
-            v = 1 - abs(k) / 8
-            c = hsv(hue, .85, .25 + .75 * v)
-            d.line((0, yc + k, W, yc + k), fill=c[:3] + (int(120 + 135 * v),))
-    shade = layer()
-    ImageDraw.Draw(shade).rectangle((0, 0, W, 86), fill=(0, 0, 0, 70))
-    im.alpha_composite(shade)
-    lg = layer()
-    ld = ImageDraw.Draw(lg)
-    lw = pw("CHIP//CORE", 7) + 7
-    lx = 40
-    logo(ld, lx, 16, 7)
-    ptext(ld, (lx + lw + 26, 64), "V0.3 [GC-18]  REGISTER EDITOR", 1, (200, 200, 220, 255))
-    im.alpha_composite(glow(lg, 6, (255, 255, 255, 255), .35))
-    im.alpha_composite(lg)
-    d = ImageDraw.Draw(im)
-    ptext(d, (20, 98), "-=[ GREASYCRATEZ PRESENTS ]=-", 1, (160, 160, 190, 255), anchor="lm")
-    wx0, wy0, wx1, wy1 = 18, 108, W - 18, 594
-    win = layer()
-    ImageDraw.Draw(win).rectangle((wx0, wy0, wx1, wy1), fill=(10, 10, 24, 215))
-    im.alpha_composite(win)
-    d = ImageDraw.Draw(im)
-    for k, c in enumerate(((255, 60, 200), (120, 80, 255), (60, 220, 255))):
-        d.rectangle((wx0 - k, wy0 - k, wx1 + k, wy1 + k), outline=c + (200 - k * 50,))
-    xs, cw, ys, ch = (30, 339, 649, 958), 292, (136, 376), 204
-    ptext(d, (1248, ys[1] - 14), "Q-LINK BANK 2", 2, (130, 130, 170, 255), anchor="rm")
-    ptext(d, (34, ys[0] - 14), "REGISTERS", 2, lambda rr, i: hsv(.85 - i * .02, .6, 1.0), anchor="lm")
-    ptext(d, (34, ys[1] - 14), "REGISTERS", 2, lambda rr, i: hsv(.85 - i * .02, .6, 1.0), anchor="lm")
-    extra = []
-    # Chip name in the header: one radio image per chip, only the selected one is drawn (a tap re-selects it).
-    nw, nh = 560, 44
-    btns = []
-    for k, name in enumerate(CHIPS):
-        img = Image.new("RGBA", (nw, nh))
-        ptext(ImageDraw.Draw(img), (0, nh / 2), name.upper(), 5,
-              lambda r, i: hsv(.5 + r * .05 + i * .04, .7, 1.0), anchor="lm", shadow=(0, 0, 0, 255), sdx=3)
-        assets[f"chipname_{k}.png"] = img
-        btns.append((f"chipname_{k}.png", "blank_name.png", (0, 0, nw, nh), k, nchips))
-    assets["blank_name.png"] = Image.new("RGBA", (nw, nh))
-    extra.append(dict(pid="chip", cell=(lx + lw + 24, 14, nw, nh), buttons=btns, overlay=None, focus=False))
-    # Row 1's bank: KEYGEN shows its classic controls there, and those sit on Q-Link bank 3.
-    bw_, bh_ = 220, 16
-    for n in (1, 3):
-        img = Image.new("RGBA", (bw_, bh_))
-        ptext(ImageDraw.Draw(img), (bw_, bh_ / 2), f"Q-LINK BANK {n}", 2, (130, 130, 170, 255), anchor="rm")
-        assets[f"bank{n}.png"] = img
-    btns = [(f"bank{3 if name == 'Keygen' else 1}.png", "blank_bank.png", (0, 0, bw_, bh_), k, nchips)
-            for k, name in enumerate(CHIPS)]
-    assets["blank_bank.png"] = Image.new("RGBA", (bw_, bh_))
-    extra.append(dict(pid="chip", cell=(1248 - bw_, ys[0] - 15 - bh_ // 2, bw_, bh_), buttons=btns, overlay=None, focus=False))
-    # One-line explanation of the chip, under the window.
-    iw, ih = W - 40, 18
-    btns = []
-    for k, name in enumerate(CHIPS):
-        img = Image.new("RGBA", (iw, ih))
-        ptext(ImageDraw.Draw(img), (iw / 2, ih / 2), CHIP_INFO[name], 2,
-              lambda r, i: hsv(i * .012, .6, 1.0), anchor="mm", shadow=(0, 0, 0, 255))
-        assets[f"chipinfo_{k}.png"] = img
-        btns.append((f"chipinfo_{k}.png", "blank_info.png", (0, 0, iw, ih), k, nchips))
-    assets["blank_info.png"] = Image.new("RGBA", (iw, ih))
-    extra.append(dict(pid="chip", cell=(20, 603, iw, ih), buttons=btns, overlay=None, focus=False))
-    # The eight register cells: plates painted once; per-chip title, hint, knob and readout drawn on top.
-    cells = [(xs[i % 4], ys[i // 4]) for i in range(8)]
-    for x, y in cells:
-        cell = layer()
-        ImageDraw.Draw(cell).rectangle((x, y, x + cw - 1, y + ch - 1), fill=(22, 18, 44, 200))
-        im.alpha_composite(cell)
-        d = ImageDraw.Draw(im)
-        d.rectangle((x, y, x + cw - 1, y + ch - 1), outline=(96, 70, 170, 255))
-        d.line((x, y, x + cw - 1, y), fill=(255, 90, 210, 255), width=2)
-        fx0, fy0, fx1, fy1 = x + 140, y + 70, x + cw - 14, y + 134
-        d.rectangle((fx0, fy0, fx1, fy1), fill=(0, 0, 0, 255), outline=(96, 70, 170, 255))
-    rw, rh = 138 - 4, 64 - 4
-    tw, th = cw - 24, 20
-    hw, hh = cw - 24, 12
-    kg = CHIPS.index("Keygen")
-    classic = ["k_serial", "k_pwm", "k_flt", "k_time"]
-    classic_names = ["SERIAL", "PWM DEPTH", "FILTER SWEEP", "SWEEP TIME"]
-    classic_hints = ["0 = NO PERFORMANCE LIST", "PULSE WIDTH SWEEP", "WAVE FILTER SWEEP", "TICKS PER SWEEP"]
-    for slot, (x, y) in enumerate(cells):
-        # titles and hints: per chip, radio images bound to Chip
-        tb, hb = [], []
-        for k, name in enumerate(CHIPS):
-            f = fams[data["chips"][k]["family"]][slot]
-            if k == kg and slot < 4:
-                title, hint = classic_names[slot], classic_hints[slot]
-            elif f:
-                title, hint = f["label"], f["hint"]
-            else:
-                title, hint = "NO REGISTER", f"THE {name.upper()} HAS NOTHING HERE"
-            t = Image.new("RGBA", (tw, th))
-            ptext(ImageDraw.Draw(t), (0, th / 2), title, 2, (255, 255, 255, 255) if title != "NO REGISTER" else (90, 84, 130, 255),
-                  anchor="lm", shadow=(80, 0, 90, 255))
-            h = Image.new("RGBA", (hw, hh))
-            ptext(ImageDraw.Draw(h), (hw, hh / 2), hint, 1, (150, 140, 200, 255), anchor="rm")
-            assets[f"reg_t{slot}_{k}.png"], assets[f"reg_h{slot}_{k}.png"] = t, h
-            tb.append((f"reg_t{slot}_{k}.png", "blank_t.png", (0, 0, tw, th), k, nchips))
-            hb.append((f"reg_h{slot}_{k}.png", "blank_h.png", (0, 0, hw, hh), k, nchips))
-        extra.append(dict(pid="chip", cell=(x + 14, y + 8, tw, th), buttons=tb, overlay=None, focus=False))
-        extra.append(dict(pid="chip", cell=(x + 12, y + ch - 20, hw, hh), buttons=hb, overlay=None, focus=False))
-        # the controls: one per register family that wires this slot, visible only for its chips
-        for fam, chips in sorted(chips_of.items()):
-            f = fams[fam][slot]
-            if fam == data["chips"][kg]["family"] and slot < 4:
-                pid = classic[slot]
-                entry = dict(pid=pid, cell=(x, y + 30, cw, ch - 52), overlay="knob overlay",
-                             when=[chip_enable(chips, nchips, params['chip'].handle)])
-                entry["knob"] = ("knob_keygen.png", (10, 12, 120, 120))
-                entry["readout"] = (f"lcd_{pid}.png", (142, 42, rw, rh))
-                texts = readout_texts(pid)
-                if pid == "k_serial":
-                    frames = [[(t, 4, lambda r, i: hsv(.48 + r * .03, .65, 1.0), 20),
-                               (serial_key(v), 1, (255, 90, 210, 255), 46)] for t, v in zip(texts, range(256))]
-                else:
-                    frames = [[(t, 5, lambda r, i: hsv(.48 + r * .03, .6, 1.0), rh / 2)] for t in texts]
-                assets[f"lcd_{pid}.png"] = lcd_strip(frames, rw, rh, (60, 200, 255, 255), 3)
-                extra.append(entry)
+def chip(s):
+    g = Page(s, "CHIP", None)
+    k, b, w = g.k, g.bg, s.when
+    for i in range(40):
+        sx, sy = (i * 97) % W, 24 + (i * 53) % 184
+        if sx < 5 or 30 < sy < 119 and 8 < sx < 418:
+            continue
+        b.R(sx, sy, 1, 1, "#4a3f80" if i % 3 else "#ffffff")
+    frames = []
+    for m in CHIP:
+        p = Pix(200, 7, ox=134, oy=3)
+        p.T("INSIDE THE " + m[1], 134, 3, "#ffffff"); frames.append(p)
+    g.film(g.under, "inside", "chip", frames)
+    g.band(23, 1, "THIS MACHINE'S OWN CONTROLS", 2)
+    y, h = 33, 84
+    regs = s.controls["families"]
+    for i, pid in enumerate(MACROS):
+        x = X8[i]
+        lcd = g.slider(pid, x, y, h, title="", cap="#c58af4", readout=False)
+        for f, fam in enumerate(regs):
+            at, r = [s.family(f)], fam[i]
+            if not r:
+                p = Pix(48, h, k["face"], ox=x, oy=y)          # nothing plugged in here
+                p.bev(x, y, 48, h, mix(k["lt"], k["bg"], .6), k["dk"], mix(k["face"], k["bg"], .55))
+                p.R(x + 14, y + 10, 20, 46, "#08061a"); p.bev(x + 14, y + 10, 20, 46, k["dk"], mix(k["lt"], k["bg"], .5))
+                for j in range(7):
+                    p.R(x + 9, y + 13 + j * 6, 5, 2, "#8f7bd0"); p.R(x + 34, y + 13 + j * 6, 5, 2, "#8f7bd0")
+                p.R(x + 22, y + 10, 4, 2, "#8f7bd0")
+                p.T("EMPTY", x + 24, y + 63, k["mut"], 1, "m"); p.T("SOCKET", x + 24, y + 72, k["mut"], 1, "m")
+                g.pic(g.over, "empty socket", p, at)
                 continue
-            if not f:
+            p = Pix(44, 10, ox=x + 2, oy=y + 2)
+            p.T(REG_NAME.get(r["label"], r["label"]), x + 24, y + 4, k["tx"], 1, "m")
+            g.pic(g.under, "reg " + r["label"].lower(), p, at)
+            g.texts(f"reg {f} {i}", pid, [register_word(v) for v in r["values"]], x + 3, y + h - 20, 42, 18, k["val"], when=at)
+            off = [lane for lane in range(3) if "abcdefgh"[i] in OFF[f][lane]]
+            if off:
+                g.tape(x, y, 48, h, ["NOT ON", "THIS", "VOICE"], [at + [w("lane", lane)] for lane in off], lcd)
+            live = [at + [w("lane", lane)] for lane in range(3) if lane not in off]
+            need = {"SWEEP RATE": ("SWEEP", [[w("c_c", 0)], [w("c_c", 8)]]), "LIST SPEED": ("SERIAL", [[w("k_serial", 0)]]),
+                    "RESONANCE": ("CUTOFF", [[w("c_c", 0)]])}.get(r["label"])
+            if f == 6 and r["label"] == "DECAY":
+                need = ("SUSTAIN", [[w("c_g", 0)]])
+            if f == 2 and r["label"] == "ENV SHAPE":
+                need, live = ("RATE", [[w("c_b", 0)]]), live[:1]
+            if r["label"] == "DUTY SEQ":
+                g.tape(x, y, 48, h, ["SHAPE", "LANE", "IS ON"], at + [w("lane", 0), w("m_shape", 1, 9)], lcd)
+            if f == 6 and r["label"] in ("PULSE WIDTH", "PWM"):
+                still = w("m_shape", 0)
+                g.tape(x, y, 48, h, ["NEEDS", "PULSE"], [at + [w("lane", 0), w("shape", 0, 1), still], at + [w("lane", 0), w("shape", 3), still],
+                                                         at + [w("lane", 1), w("shape", 0), still], at + [w("lane", 1), w("shape", 3), still]], lcd)
+            elif need:
+                g.tape(x, y, 48, h, ["NEEDS", need[0]], [a + c for a in live for c in need[1]], lcd)
+    # below: what the keys play, one line per voice. KEYGEN has four controls of its own there instead.
+    y, h = 131, 70
+    b.T("WHAT YOUR KEYS PLAY", 113, 122, k["band"]); b.T("TAP A VOICE", 416, 122, k["mut"], 1, "r")
+    b.bev(10, y, 97, h, k["lt"], k["dk"], "#0a0a20")
+    for j in range(0, h - 2, 2):
+        b.R(11, y + 1 + j, 95, 1, "#10102c")
+    frames = []
+    for i in range(11):
+        p = Pix(95, 66, ox=11, oy=y + 2)
+        machine(p, i, 22, y + 5, 3); p.T(CHIP[i][2], 58, y + 59, k["val"], 1, "m"); frames.append(p)
+    g.film(g.under, "big machine", "chip", frames)
+    for i in range(3):
+        yy = y + i * 24
+        b.bev(113, yy, 303, 22, k["dk"], k["dk"], k["face"])
+        p = Pix(303, 22, ox=113, oy=yy)
+        p.bev(113, yy, 303, 22, "#6cf2ff", k["dk"], "#3b2f70")
+        p.R(117, yy + 7, 2, 7, k["ptr"]); p.R(119, yy + 8, 1, 5, k["ptr"]); p.R(120, yy + 9, 1, 3, k["ptr"])
+        g.pic(g.under, "voice chosen", p, [w("lane", i)])
+        for f, voices in enumerate(VOICE):
+            if f == 4:
                 continue
-            pid = MACROS[slot]
-            fn = f"reg_{fam}_{slot}.png"
-            assets[fn] = lcd_strip([[(t, 4 if len(t) <= 5 else 3, lambda r, i: hsv(.48 + r * .03, .6, 1.0), rh / 2)]
-                                    for t in f["values"]], rw, rh, (60, 200, 255, 255), 3)
-            extra.append(dict(pid=pid, cell=(x, y + 30, cw, ch - 52), overlay="knob overlay",
-                              when=[chip_enable(chips, nchips, params['chip'].handle)],
-                              knob=("knob_keygen.png", (10, 12, 120, 120)), readout=(fn, (142, 42, rw, rh))))
-    assets["blank_t.png"], assets["blank_h.png"] = Image.new("RGBA", (tw, th)), Image.new("RGBA", (hw, hh))
-    rects = [f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}" for y in ys] + \
-            [f"{xs[0] - 6} {ys[0] - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}"]
-    return im, [], extra, rects
+            name, n, what = voices[i]
+            p = Pix(290, 14, ox=122, oy=yy + 4)
+            p.T(name, 126, yy + 8, k["val"])
+            for j in range(n):
+                p.R(182 + j * 8, yy + 8, 6, 6, "#ffe05c"); p.R(183 + j * 8, yy + 9, 2, 2, "#ffffff")
+            p.T(what, 222, yy + 8, k["tx"])
+            g.pic(g.under, f"voice {f} {i} line", p, [s.family(f)])
+    clear = s.add("clear row", Pix(303, 22))
+    for lo, hi in ((0, 5), (7, 10)):
+        g.comp(g.cells, "voice list", ui.component_definition([], [g.button(clear, clear, i, 3, (0, i * 24, 303, 22)) for i in range(3)], "00000000"),
+               box(113, y, 303, h), "lane", [w("chip", lo, hi)])
+    at = [w("chip", 6)]
+    p = Pix(408, 9, ox=10, oy=120)
+    p.dither(10, 120, 408, 9, k["bg"], k["bg2"])
+    p.R(10, 120, 15, 9, k["dk"]); p.T("Q3", 12, 121, k["band"]); p.T("KEYGEN EXTRAS", 29, 121, k["band"])
+    g.pic(g.under, "keygen caption", p, at)
+    p = Pix(410, 74, ox=8, oy=129)
+    p.dither(8, 129, 410, 74, k["bg"], k["bg2"])
+    say = {"k_serial": ("SECRET", "NOTE STARTS"), "k_pwm": ("PULSE WIDTH", "MOVES"), "k_flt": ("FILTER", "MOVES"), "k_time": ("LENGTH OF", "ONE SWEEP")}
+    for i, pid in enumerate(say):
+        lcd = g.wide(pid, X4[i], y, h, pips=False, paint=p, when=at)
+        for j, t in enumerate(say[pid]):
+            p.T(t, X4[i] + 48.5, y + h - 21 + j * 9, k["mut"] if j else k["tx"], 1, "m")
+        g.tape(X4[i], y, 97, h, ["NOT ON DRUMS"], at + [w("lane", 2)], lcd)
+    words_ = [e for e in g.under if e[1][1][1][1].startswith("say k_")]          # the read-outs go on top of the picture
+    g.under = [e for e in g.under if e not in words_]
+    g.pic(g.under, "keygen extras", p, at)
+    g.under += words_
+    g.frame(10, 33, 198, 84); g.frame(218, 33, 198, 84); g.frame(10, y, 406, h)
+    return g
 
 
-# ---------------------------------------------------------------------------------------------------------------
-# MACRO and MACRO 2 (0.4.0): three 8-step lanes, the way tracker drivers' instrument macros worked
-# ---------------------------------------------------------------------------------------------------------------
-MAC_FACE, MAC_LIGHT, MAC_DARK = (40, 84, 76, 255), (140, 214, 190, 255), (8, 30, 26, 255)
-MAC_GREEN, MAC_PALE = (120, 255, 190, 255), (196, 234, 222, 255)
+def arp(s):
+    g = Page(s, "ARP", "ARPEGGIO")
+    k, b, w = g.k, g.bg, s.when
+    g.band(23, 1, "FOUR STEPS")
+    pids, ws = ("s1", "s2", "s3", "s4"), words("s1")
+    interval = [IVL[abs(v) % 12 or (12 if v else 0)] for v in range(-24, 25)]
+    x0, y0, sw, sh = 218, 33, 198, 74
+    b.R(x0, y0, sw, sh, "#0b1030"); b.bev(x0, y0, sw, sh, k["dk"], k["lt"])
+
+    def stars(p):
+        for i in range(26):
+            p.R(x0 + 3 + (i * 61) % (sw - 6), y0 + 3 + (i * 37) % 40, 1, 1, "#3d4a86" if i % 4 else "#ffffff")
+    stars(b)
+    ground = [max(y0 + 16, min(y0 + sh - 8, y0 + 47 - round(v * .95))) for v in range(-24, 25)]
+    off, chord = [w("run", 0)], [w("run", 1), w("arp_mode", 1, 3)]
+    for i, pid in enumerate(pids):
+        lcd = g.slider(pid, X8[i], 33, 74, bi=True, sub=interval)
+        g.tape(X8[i], 33, 48, 74, ["CHORD", "MODE"], chord, lcd)
+        if i:
+            g.tape(X8[i], 33, 48, 74, ["PAST", "LENGTH"], [w("run", 1), w("arp_mode", 0), w("length", 0, i - 1)], lcd)
+        x, plats, idle, sing = x0 + 10 + i * 46, [], [], []
+        for y in ground:
+            p = Pix(38, 60, ox=x, oy=y0 + 13)
+            p.R(x, y, 38, 2, "#8df08a"); p.R(x, y + 2, 38, 2, "#3f9e4c")
+            for j in range(0, 38, 6):
+                p.R(x + j, y + 4, 5, 2, "#8a5a34")
+            plats.append(p)
+            for out, on in ((idle, False), (sing, True)):
+                p = Pix(12, 62, ox=x + 13, oy=y0 + 4)
+                critter(p, x + 13, y - 11, 1, "#e2262b", sing=on); out.append(p)
+        g.film(g.under, "platform", pid, plats)
+        if i == 0:
+            g.film(g.under, "chip waits", pid, idle, [w("ui_arp", 0)])
+        g.film(g.under, "chip sings", pid, sing, [w("ui_arp", i + 1)])
+        g.lights(pid, "ui_arp", i + 1, X8[i], 33, [w("arp_mode", 0)])
+        if i:
+            p = Pix(40, 58, (11, 16, 48, 170), ox=x - 1, oy=y0 + 14)
+            g.pic(g.under, "past length", p, [w("length", 0, i - 1)])
+    p = Pix(sw - 2, sh - 2, "#0b1030", ox=x0 + 1, oy=y0 + 1)            # chord mode: the held notes take turns
+    stars(p)
+    p.T("HOLD A CHORD:", x0 + sw / 2, y0 + 8, k["val"], 1, "m"); p.T("THE NOTES TAKE TURNS", x0 + sw / 2, y0 + 18, "#ffffff", 1, "m")
+    for i in range(3):
+        yy = y0 + 62 - i * 9
+        p.R(x0 + 40 + i * 42, yy, 34, 4, "#5fd070"); p.R(x0 + 40 + i * 42, yy + 4, 34, 2, "#8a5a34")
+    g.pic(g.under, "chord stage", p, chord)
+    for n in range(5):
+        q = (n - 1) % 3 if n else 0
+        p = Pix(12, 12, ox=x0 + 51 + q * 42, oy=y0 + 51 - q * 9)
+        critter(p, p.ox, p.oy, 1, "#e2262b", sing=n > 0)
+        g.pic(g.under, "chip sings small" if n else "chip waits small", p, chord + [w("ui_arp", n)])
+    p = Pix(sw - 2, sh - 2, (11, 16, 48, 150), ox=x0 + 1, oy=y0 + 1)
+    p.R(x0 + 22, y0 + 3, 154, 11, "#e2262b"); p.T("RUN IS OFF: TURN RUN ON", x0 + sw / 2, y0 + 5, "#ffffff", 1, "m")
+    g.pic(g.under, "run is off", p, off)
+    y1, y2, h = 109, 159, 47
+    lcd = g.wide("length", X4[0], y1, h, "Q2")
+    g.tape(X4[0], y1, 97, h, ["RUN IS OFF"], off, lcd); g.tape(X4[0], y1, 97, h, ["CHORD MODE"], chord, lcd)
+    lcd = g.wide("ticks", X4[1], y1, h); g.tape(X4[1], y1, 97, h, ["RUN IS OFF"], off, lcd)
+    g.wide("clock", X4[2], y1, h, ws=["50 HZ", "60 HZ", "SONG", "100 HZ", "GAME 20", "10 HZ"])
+    g.switch("run", X4[3], y1, h, ("OFF", "ON"), " ")
+    lcd = g.wide("arp_mode", X4[0], y2, h, "Q3", ws=["STEPS", "CHORD", "CHORD X2", "CHORD X3"]); g.tape(X4[0], y2, 97, h, ["RUN IS OFF"], off, lcd)
+    lcd = g.wide("arp_ord", X4[1], y2, h, ws=["UP", "DOWN", "UP/DN", "PLAYED", "RANDOM"]); g.tape(X4[1], y2, 97, h, ["RUN IS OFF"], off, lcd)
+    g.wide("vib", X4[2], y2, h)
+    lcd = g.wide("vib_spd", X4[3], y2, h); g.tape(X4[3], y2, 97, h, ["NEEDS VIBRATO"], [w("vib", 0)], lcd)
+    g.frame(10, 33, 198, 74, 1); g.frame(10, y1, 406, h, 1); g.frame(10, y2, 406, h, 1)
+    return g
 
 
-def macro_band(d, assets, params, ids, y, h, title, kind, plan, rects):
-    """One lane: eight stepped faders in two Q-Link groups of four, each fader over a readout."""
-    cw, gap_x, group_gap, x0 = 146, 4, 24, 30
-    ptext(d, (32, y - 12), title, 2, MAC_GREEN, anchor="lm")
-    frames = {"vol": 16, "pitch": 49, "shape": 4}[kind]
-    fader_h = h - 40 - 62
-    key = f"mfader_{kind}.png"
-    if key not in assets:
-        assets[key] = fader_strip(64, fader_h, frames)
-        colour = {"vol": MAC_GREEN, "pitch": (255, 224, 92, 255), "shape": (255, 150, 90, 255)}[kind]
-        rows = []
-        for t, v in zip(readout_texts(ids[0]), range(frames)):
-            lines = [(t, 4, colour if (kind != "pitch" or t.strip("+-0")) else (232, 236, 248, 255), 17)]
-            if kind == "vol":
-                lines.append((f"{round(v / 15 * 100)}%", 1, (150, 220, 190, 255), 42))
-            elif kind == "pitch":
-                lines.append((interval(v - 24), 1, (150, 220, 255, 255), 42))
+def macro(s):
+    g = Page(s, "MACRO", "MACRO LANES")
+    h = 77
+    for y, n, name, pre, mode, light, bi in ((33, 1, "VOLUME LANE", "mv", "m_vol", "ui_vol", False), (128, 3, "PITCH LANE", "mp", "m_pitch", "ui_pitch", True)):
+        g.band(y - 10, n, name, n + 1)
+        for i in range(8):
+            pid = f"{pre}{i + 1}"
+            g.slider(pid, X8[i], y, h, col="#ffe05c" if bi else "#78ffbe", bi=bi,
+                     sub=[IVL[abs(v) % 12 or (12 if v else 0)] for v in range(-24, 25)] if bi else None)
+            g.lights(pid, light, i + 1, X8[i], y)
+        g.wake(mode, y)
+        g.frame(10, y, 198, h, 1); g.frame(218, y, 198, h, 1)
+    return g
+
+
+def macro2(s):
+    """LOCKED by the owner (2026-12-22): 0.4.1's cells, order, sliders and Q-Link rows. Only the artwork changed."""
+    g = Page(s, "MACRO 2", "MACRO LANES 2")
+    k, b, w = g.k, g.bg, s.when
+    y, h, col = 33, 83, "#ff965a"
+    g.band(23, 1, "SHAPE LANE", 2)
+    for i, pid in enumerate(SHAPE_STEPS):
+        g.slider(pid, X8[i], y, h, col=col, readout=False)
+        for j, (sh, fams, lane) in enumerate(shapes()):
+            at = [s.family(*fams), w("lane", lane)]
+            if sh:
+                g.texts(f"step shape {j}", pid, sh[0], X8[i] + 3, y + h - 20, 42, 18, col, pics=sh[1], when=at)
             else:
-                lines.append(("SHAPE", 1, (255, 190, 150, 255), 42))
-            rows.append(lines)
-        assets[f"mlcd_{kind}.png"] = lcd_strip(rows, cw - 24, 52, (120, 255, 190, 255) if kind == "vol" else (255, 200, 60, 255), 3)
+                g.texts("step shape fixed", pid, ["#1", "#2", "#3", "#4"], X8[i] + 3, y + h - 20, 42, 18, col, when=at)
+        g.lights(pid, "ui_shape", i + 1, X8[i], y)
+    for sh, fams, lane in shapes():
+        if not sh:
+            g.line("one shape", "VOICE HAS ONE SHAPE", 95, 24, k["mut"], when=[s.family(*fams), w("lane", lane)])
+    g.wake("m_shape", y)
+    y, h = 131, 70
+    g.band(121, 3, "LANE SWITCHES AND SPEED")
+    for i, (pid, light) in enumerate((("m_vol", "ui_vol"), ("m_pitch", "ui_pitch"), ("m_shape", "ui_shape"))):
+        x = X4[i]
+        g.wide(pid, x, y, h, pips=False)
+        dots, lines = [], []
+        for m in range(10):
+            p, px, py = Pix(56, 11, ox=x + 21, oy=173), x + 21, 173
+            for j in range(8):
+                p.R(px + j * 7, py, 5, 5, k["dk"] if m == 0 else mix(k["val"], k["face"], .55) if m >= 2 and j < m - 2 else k["val"])
+            if m >= 2:                                      # where the lane jumps back to
+                a, z = px + (m - 2) * 7 + 2, px + 51
+                p.R(a, py + 9, z - a + 1, 1, k["ptr"]); p.R(z, py + 6, 1, 3, k["ptr"]); p.R(a, py + 7, 1, 2, k["ptr"]); p.R(a - 1, py + 7, 3, 1, k["ptr"])
+            if m == 1:
+                p.R(px + 47, py + 7, 7, 1, k["ptr"]); p.R(px + 53, py + 6, 1, 3, k["ptr"])
+            dots.append(p)
+            p = Pix(93, 7, ox=x + 2, oy=y + h - 14)
+            p.T("LANE IS ASLEEP" if m == 0 else "HOLDS STEP 8" if m == 1 else f"BACK TO STEP {m - 1}", x + 48.5, y + h - 14, k["tx"], 1, "m")
+            lines.append(p)
+        g.film(g.under, "lane dots", pid, dots); g.film(g.under, "lane words", pid, lines)
+        for j in range(8):
+            g.pic(g.under, "dot", Pix(5, 5, "#ffffff", ox=x + 21 + j * 7, oy=173), [w(light, j + 1)])
+    x = X4[3]
+    lcd = g.wide("m_speed", x, y, h, pips=False)
+    pips = []
+    for m in range(12):
+        p = Pix(71, 5, ox=x + 13, oy=173)
+        for j in range(12):
+            p.R(x + 13 + j * 6, 173, 4, 5, k["val"] if j <= m else k["dk"])
+        pips.append(p)
+    g.film(g.under, "speed dots", "m_speed", pips)
+    b.T("FOR ALL 3 LANES", x + 48.5, y + h - 14, k["tx"], 1, "m")
+    g.tape(x, y, 97, h, ["LANES ARE OFF"], [w("m_vol", 0), w("m_pitch", 0), w("m_shape", 0)], lcd)
+    g.frame(10, 33, 198, 83, 1); g.frame(218, 33, 198, 83, 1); g.frame(10, y, 406, h, 1)
+    return g
+
+
+def fx(s):
+    g = Page(s, "FX", "EFFECTS")
+    w, ids = s.when, dict(PAGES)["FX"]
+    g.band(23, 1, "ECHO", 2, "GRIT AND FILTER")
+    dry = [w("echo", 0)]
+    for i, pid in enumerate(ids[:8]):
+        lcd = g.slider(pid, X8[i], 33, 84)
+        if pid.startswith("echo_"):
+            g.tape(X8[i], 33, 48, 84, ["NEEDS", "ECHO"], dry, lcd)
+    g.band(121, 3, "SWITCHES")
+    say = {"d_sync": (("SWEEPS", "RUN FREE"), ("RESTART", "PER NOTE")), "d_led": (("FULL", "BRIGHT"), ("SOFT", "TOP")),
+           "d_wide": (("ALL IN", "CENTRE"), ("SPREAD", "L AND R")), "d_pong": (("ECHO ON", "BOTH"), ("JUMPS", "L TO R"))}
+    for i, pid in enumerate(ids[8:]):
+        lcd = g.switch(pid, X4[i], 131, 70, say[pid])
+        if pid in ("d_sync", "d_wide"):
+            g.tape(X4[i], 131, 97, 70, ["KEYGEN ONLY"], [[w("chip", 0, 5)], [w("chip", 7, 10)]], lcd)
+        if pid == "d_pong":
+            g.tape(X4[i], 131, 97, 70, ["NEEDS ECHO"], dry, lcd)
+    g.frame(10, 33, 198, 84); g.frame(218, 33, 198, 84); g.frame(10, 131, 406, 70)
+    return g
+
+
+def bent(s):
+    g = Page(s, "BENT", "BENT")
+    k, b, w = g.k, g.bg, s.when
+    g.band(23, 1, "CROSS THE WIRES", 2)
+    ids = dict(PAGES)["BENT"]
+    y, h = 33, 84
+    wires = ("#ff5a48", "#ffd23f", "#6cf2ff", "#8df08a", "#ff8ad0", "#ff9a3a")
+    cx, cy = 213, 150
+    b.R(0, 118, W, H - 118, k["bg"]); b.dither(0, 118, W, H - 118, k["bg"], k["bg2"])
+    for yy in (153, 163, 173):
+        b.R(106, yy, 83, 1, "#e8b65c"); b.R(237, yy, 73, 1, "#e8b65c")
+    for x, name in ((30, "VOICE"), (310, "OUT")):
+        b.R(x, 148, 76, 30, "#101014"); b.R(x, 148, 76, 1, "#4a4a54")
+        for i in range(9):
+            b.R(x + 4 + i * 8, 145, 4, 3, "#d8d8e0"); b.R(x + 4 + i * 8, 178, 4, 3, "#d8d8e0")
+        b.T(name, x + 38, 160, "#ffffff", 1, "m")
+    b.T("REV GC-18", 30, 192, "#e2c49a")
+    buzzing = []
     for i, pid in enumerate(ids):
-        grp, k = divmod(i, 4)
-        x = x0 + grp * (4 * (cw + gap_x) + group_gap) + k * (cw + gap_x)
-        bevel(d, (x, y, x + cw - 1, y + h - 1), MAC_LIGHT, MAC_DARK, MAC_FACE, 3)
-        bevel(d, (x + 8, y + 7, x + cw - 9, y + 31), MAC_DARK, MAC_LIGHT, (30, 62, 56, 255), 2)
-        ptext(d, (x + cw / 2, y + 19), f"STEP {i + 1}", 2, (255, 255, 255, 255), anchor="mm")
-        fx = x + (cw - 64) // 2
-        d.rectangle((fx - 10, y + 40, fx + 73, y + 40 + fader_h), fill=(14, 40, 35, 255))
-        bevel(d, (fx - 10, y + 40, fx + 73, y + 40 + fader_h), MAC_DARK, MAC_LIGHT, None, 2)
-        for t in range(9):
-            yy = y + 48 + t * (fader_h - 16) / 8
-            d.line((fx - 4, yy, fx + (2 if t % 4 else 8), yy), fill=MAC_LIGHT, width=2)
-        d.rectangle((x + 10, y + h - 56, x + cw - 11, y + h - 6), fill=(6, 14, 12, 255))
-        bevel(d, (x + 10, y + h - 56, x + cw - 11, y + h - 6), MAC_DARK, MAC_LIGHT, None, 2)
-        entry = dict(pid=pid, cell=(x, y, cw, h), overlay="pitch overlay" if kind == "pitch" else "knob overlay",
-                     drag="Vertical", knob=(key, (fx - x, 40, 64, fader_h)),
-                     readout=(f"mlcd_{kind}.png", (12, h - 54, cw - 24, 52 - 0)))
-        plan.append(entry)
-    for grp in range(2):
-        gx = x0 + grp * (4 * (cw + gap_x) + group_gap)
-        rects.append(f"{gx - 6} {y - 6} {4 * (cw + gap_x) - gap_x + 12} {h + 12}")
+        x = X8[i]
+        if pid == "b_on":
+            b.bev(x, y, 48, h, k["lt"], k["dk"], k["face"]); b.plate(x, y, 48, TITLE[pid], k)
+            files = []
+            for on in (1, 0):                       # a big two-way lever: the whole cell is the button
+                p = Pix(44, h - 15, k["face"], ox=x + 2, oy=y + 13)
+                p.R(x + 10, y + 14, 28, 49, mix(k["lcd"], k["face"], .35)); p.bev(x + 10, y + 14, 28, 49, k["dk"], k["lt"])
+                p.R(x + 17, y + 19, 14, 39, "#050508")
+                p.bev(x + 18, y + 20 if on else y + 39, 12, 18, "#ffffff", "#7a1512", "#ff4038" if on else "#b9b0a4")
+                p.lcd(x + 2, y + h - 20, 44, 18, k); p.fit("ON" if on else "OFF", x + 3, y + h - 20, 42, 18, "#ff5a48" if on else "#e2c49a")
+                files.append(s.add(f"lever {'on' if on else 'off'}", p))
+            g.cell(pid, x, y, 48, h, [g.button(*files, 1, 1, (2, 13, 44, h - 15))], None)
+            continue
+        g.slider(pid, x, y, h, cap="#d9a24c", readout=pid != "b_pins")
+        if pid == "b_pins":
+            g.texts("say b_pins", pid, ["LOW", "MID", "HIGH"], x + 3, y + h - 20, 42, 18, k["val"])
+            continue
+        wx, ty, tx = x + 23, 126 + (i if i < 4 else 5 - i) * 3, round(cx + (i - 2.5) * 9)
+        for live in (0, 1):
+            p = Pix(W, 40, ox=0, oy=116) if live else b
+            t, col = (2, wires[i]) if live else (1, "#3c2210")
+            p.R(wx, 118, t, ty - 118, col); p.R(min(wx, tx), ty, abs(tx - wx) + 2, t, col); p.R(tx, ty, t, cy - ty, col); p.R(wx - 1, 118, 4, 3, "#e8b65c")
+            if live:
+                g.pic(g.under, f"wire {i}", p, [w(pid, 1, 100)])
+        buzzing.append([w("b_on", 1), w(pid, 1, 100)])
+    for name, col, how, at in (("chip off", "#6a6a74", dict(blink=True), [[w("b_on", 0)]]), ("chip on", "#e2262b", {}, [[w("b_on", 1)]]),
+                               ("chip bent", "#ffd23f", dict(sing=True), buzzing)):
+        p = Pix(96, 60, ox=cx - 48, oy=cy - 6)
+        critter(p, cx - 24, cy, 4, col, **how)
+        if name == "chip bent":
+            for i in range(14):
+                q = i * 71
+                sx, sy = cx - 44 + q % 88, cy + (q * 7) % 42
+                if not cx - 26 < sx < cx + 26:
+                    p.R(sx, sy, 2, 2, "#ffd23f" if i % 2 else "#ffffff")
+        for c in at:
+            g.pic(g.under, name, p, c)
+    p = Pix(210, 10, "#e2262b", ox=108, oy=198)
+    p.T("BEND IS OFF: FLIP BEND UP", 213, 200, "#ffffff", 1, "m"); g.pic(g.under, "bend is off", p, [w("b_on", 0)])
+    g.line("void", "WARRANTY VOID", 213, 200, "#ffe2a0", "m", [w("b_on", 1)])
+    g.frame(10, y, 198, h, 1); g.frame(218, y, 198, h, 1)
+    return g
 
 
-def macro_page(params, assets):
-    im = Image.new("RGBA", (W, H), (18, 44, 40, 255))
-    header(im, "MACRO LANES", "Volume and pitch per note: 8 steps, one step every Macro Speed ticks (set on MACRO 2)", (14, 30, 28))
-    d = ImageDraw.Draw(im)
-    plan, rects = [], []
-    macro_band(d, assets, params, VOL_STEPS, 96, 250, "VOLUME LANE  0 = SILENT, 15 = FULL LEVEL  (Q-LINK BANKS 1 AND 2)", "vol", plan, rects)
-    macro_band(d, assets, params, PITCH_STEPS, 368, 250, "PITCH LANE  SEMITONES ADDED TO THE NOTE  (Q-LINK BANKS 3 AND 4)", "pitch", plan, rects)
-    return im, plan, [], rects
-
-
-def macro2_page(params, assets):
-    im = Image.new("RGBA", (W, H), (20, 40, 46, 255))
-    header(im, "MACRO LANES 2", "Shape lane, the three lane switches and the speed. Off = lane does nothing", (14, 28, 32))
-    d = ImageDraw.Draw(im)
-    plan, rects = [], []
-    macro_band(d, assets, params, SHAPE_STEPS, 96, 250, "SHAPE LANE  PULSE DUTY / WAVE / PATCH #1 TO #4  (Q-LINK BANKS 1 AND 2)", "shape", plan, rects)
-    y, ch, cw = 392, 206, 292
-    xs = (30, 339, 649, 958)
-    ptext(d, (32, y - 12), "LANE SWITCHES AND SPEED  (Q-LINK BANK 3)", 2, MAC_GREEN, anchor="lm")
-    hints = {"m_vol": "OFF / ONCE / LOOP 1-8", "m_pitch": "OFF / ONCE / LOOP 1-8", "m_shape": "OFF / ONCE / LOOP 1-8",
-             "m_speed": "TICKS PER STEP"}
-    notes = {"m_vol": "ONCE = PLAY 1-8, HOLD 8", "m_pitch": "LOOP N = BACK TO STEP N", "m_shape": "OFF = NO CHANGE TO THE SOUND",
-             "m_speed": "SHARED BY ALL THREE LANES"}
-    for i, pid in enumerate(list(MODE_IDS) + ["m_speed"]):
-        x = xs[i]
-        bevel(d, (x, y, x + cw - 1, y + ch - 1), MAC_LIGHT, MAC_DARK, MAC_FACE, 3)
-        bevel(d, (x + 8, y + 7, x + cw - 9, y + 31), MAC_DARK, MAC_LIGHT, (30, 62, 56, 255), 2)
-        ptext(d, (x + 18, y + 19), params[pid].name.upper(), 2, (255, 255, 255, 255), anchor="lm")
-        ptext(d, (x + cw - 18, y + 19), f"{params[pid].index:02X}", 2, MAC_LIGHT, anchor="rm")
-        kr = 92
-        wx0, wy0, wx1 = x + 124, y + 54, x + cw - 16
-        d.rectangle((wx0, wy0, wx1, wy0 + 56), fill=(6, 14, 12, 255))
-        bevel(d, (wx0, wy0, wx1, wy0 + 56), MAC_DARK, MAC_LIGHT, None, 2)
-        assets[f"mlcd_{pid}.png"] = lcd_strip([[(t, 4, MAC_GREEN, 24)] for t in readout_texts(pid)], wx1 - wx0 - 8, 48,
-                                              (120, 255, 190, 255), 3)
-        ptext(d, (x + cw / 2 + 50, y + ch - 36), hints[pid], 1, MAC_PALE, anchor="mm")
-        ptext(d, (x + cw / 2 + 50, y + ch - 20), notes[pid], 1, MAC_LIGHT, anchor="mm")
-        plan.append(dict(pid=pid, cell=(x, y, cw, ch), overlay="knob overlay", knob=("knob_tracker_s.png", (16, 40, kr, kr)),
-                         readout=(f"mlcd_{pid}.png", (wx0 - x + 4, wy0 - y + 4, wx1 - wx0 - 8, 48))))
-    rects.append(f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}")
-    return im, plan, [], rects
-
-
-def fx_page(params, assets):
-    """FX bus: a rack unit. Row 1 echo, row 2 the DAC and the filter."""
-    face, light, darkc = (52, 50, 58, 255), (120, 118, 130, 255), (16, 16, 20, 255)
-    amber = (255, 176, 60, 255)
-    im = Image.new("RGBA", (W, H), (24, 24, 28, 255))
-    im.alpha_composite(vgrad(W, H - 64, (40, 40, 46, 255), (26, 26, 30, 255)), (0, 64))
-    header(im, "EFFECTS BUS", "After every chip: DAC grit, a resonant filter, then a tick-locked echo", (18, 18, 22))
-    d = ImageDraw.Draw(im)
-    for yy in (78, H - 14):                                    # rack ears with screws
-        for xx in (14, W - 14):
-            screw(d, xx, yy + 0, 6)
-    xs, cw, ys, ch = (30, 339, 649, 958), 292, (102, 372), 226
-    hints = {"echo": "WET LEVEL", "echo_t": "DELAY IN REPLAY TICKS", "echo_fb": "0 = AUTO (FOLLOWS ECHO)",
-             "echo_dmp": "DARKER REPEATS", "crush": "FEWER DAC BITS", "dsamp": "SLOWER DAC CLOCK",
-             "cutoff": "LOW-PASS, 100 = OPEN", "reso": "FILTER PEAK"}
-    for r, (y, title) in enumerate(zip(ys, ("ECHO", "DAC AND FILTER"))):
-        ptext(d, (32, y - 16), title, 2, amber, anchor="lm")
-        ptext(d, (1250, y - 16), f"Q-LINK BANK {r + 1}", 2, light, anchor="rm")
-    plan = []
-    for i, pid in enumerate(ids_of("FX")):
-        x, y = xs[i % 4], ys[i // 4]
-        bevel(d, (x, y, x + cw - 1, y + ch - 1), light, darkc, face, 3)
-        ptext(d, (x + 16, y + 22), params[pid].name.upper(), 2, (240, 238, 232, 255), anchor="lm")
-        ptext(d, (x + cw - 14, y + 22), f"{params[pid].index:02d}", 1, light, anchor="rm")
-        kr = 112
-        kx, ky = x + (cw - kr) // 2, y + 40
-        entry = dict(pid=pid, cell=(x, y, cw, ch), overlay="knob overlay")
-        entry["knob"] = ("knob_console.png", (kx - x, ky - y, kr, kr))
-        lx0, ly0 = x + 40, y + ch - 66
-        d.rounded_rectangle((lx0, ly0, x + cw - 41, y + ch - 26), radius=5, fill=(20, 10, 4, 255),
-                            outline=(90, 88, 96, 255), width=2)
-        rw, rh = cw - 88, 34
-        entry["readout"] = (f"lcd_{pid}.png", (lx0 - x + 4, ly0 - y + 3, rw, rh))
-        assets[f"lcd_{pid}.png"] = lcd_strip([[(t, 4, amber, rh / 2)] for t in readout_texts(pid)], rw, rh,
-                                             (255, 140, 40, 255), 3)
-        ptext(d, (x + cw / 2, y + ch - 12), hints[pid], 1, (170, 168, 176, 255), anchor="mm")
-        plan.append(entry)
-    rects = [f"{xs[0] - 6} {y - 6} {xs[3] + cw - xs[0] + 12} {ch + 12}" for y in ys]
-    return im, plan, [], rects
-
-
-DIP_TEXT = [
-    ("VELOCITY", "Fixed register level", "Key velocity scales level"),
-    ("MONO", "Polyphonic up to the chip", "One tracker channel"),
-    ("GLIDE", "Notes start on pitch", "Slide from the last note"),
-    ("BOUNCE", "Table loops 0 1 2 3 0 1", "Table bounces 0 1 2 3 2 1"),
-    ("KEY SYNC", "Sweeps run free", "Sweeps restart per note"),
-    ("LED FILTER", "Full band", "FX bus: 3.3 kHz low-pass"),
-    ("WIDE", "Centre (mono)", "KEYGEN pans L R R L"),
-    ("ECHO PONG", "Echo repeats each side", "FX bus: echo L to R"),
-]
-
-
-def dips_page(params, assets):
-    pcb, pcb2 = (14, 58, 40, 255), (10, 44, 30, 255)
-    im = Image.new("RGBA", (W, H), pcb)
-    im.alpha_composite(vgrad(W, H, pcb, pcb2))
-    d = ImageDraw.Draw(im)
-    rnd = random.Random(7)
-    for _ in range(46):                           # copper traces under the mask
-        x, y = rnd.randrange(0, W, 8), rnd.randrange(80, H - 60, 8)
-        L = rnd.randrange(60, 300, 8)
-        path = [(x, y), (x + L, y)] if rnd.random() < .6 else [(x, y), (x, y + L // 3), (x + L // 3, y + L // 3 + L // 3)]
-        d.line(path, fill=(24, 84, 58, 255), width=3)
-        d.ellipse((path[-1][0] - 4, path[-1][1] - 4, path[-1][0] + 4, path[-1][1] + 4), fill=(30, 96, 66, 255),
-                  outline=(190, 160, 80, 255))
-    header(im, "DIP SWITCHES", "Cartridge board, underside  •  saved with every program", (16, 22, 18))
-    d = ImageDraw.Draw(im)
-    for i in range(46):                           # gold edge connector
-        x = 34 + i * 26
-        d.rounded_rectangle((x, 600, x + 16, H + 4), radius=3, fill=(214, 174, 72, 255), outline=(150, 112, 40, 255))
-        d.line((x + 4, 604, x + 4, H), fill=(246, 214, 130, 255), width=2)
-    for sx, sy in ((14, 78), (14, 586), (726, 78), (726, 586)):
-        d.ellipse((sx - 7, sy - 7, sx + 7, sy + 7), fill=(200, 170, 80, 255))
-        d.ellipse((sx - 3, sy - 3, sx + 3, sy + 3), fill=(10, 30, 20, 255))
-    # two DIP blocks, one Q-Link row each
-    slot_w, slot_h, pitch = 96, 112, 156
-    bx0 = 64
-    cw, ch = 150, 222
-    ys = (94, 338)
-    plan = []
-    silk = (236, 240, 232, 255)
-    for r, (y, title) in enumerate(zip(ys, ("DSW1  DRIVER  (EVERY CHIP)", "DSW2  KEYGEN AND FX BUS"))):
-        ptext(d, (bx0 - 22, y - 14), title, 2, silk, anchor="lm")
-        ptext(d, (bx0 + 4 * pitch - 18, y - 14), f"Q-LINK BANK {r + 1}", 2, (150, 200, 170, 255), anchor="rm")
-        # the blue block body
-        blk = (bx0 - 24, y + 54, bx0 - 30 + 3 * pitch + cw - 6, y + 218)
-        rounded_shadow(im, blk, 8, 6, 6, 160)
-        d = ImageDraw.Draw(im)
-        body = vgrad(blk[2] - blk[0], blk[3] - blk[1], (52, 106, 214, 255), (28, 74, 172, 255))
-        m = Image.new("L", body.size, 0)
-        ImageDraw.Draw(m).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=8, fill=255)
-        im.paste(body, blk[:2], m)
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle(blk, radius=8, outline=(16, 44, 120, 255), width=2)
-        ptext(d, (blk[0] + 10, blk[1] + 8), "ON", 2, (255, 255, 255, 255))
-        d.polygon([(blk[0] + 44, blk[1] + 8), (blk[0] + 38, blk[1] + 20), (blk[0] + 50, blk[1] + 20)],
-                  fill=(255, 255, 255, 255))
-        for k in range(4):
-            pid = ids_of("DIPS")[4 * r + k]
-            x = bx0 - 30 + k * pitch
-            sx = x + (cw - slot_w) // 2
-            label = DIP_TEXT[4 * r + k][0]
-            ptext(d, (x + cw / 2, y + 22), label, 2, silk, anchor="mm")
-            ptext(d, (x + cw / 2, y + 44), f"SW{k + 1}", 1, (150, 200, 170, 255), anchor="mm")
-            ptext(d, (sx + slot_w / 2, blk[3] - 13), str(k + 1), 2, (255, 255, 255, 255), anchor="mm")
-            entry = dict(pid=pid, cell=(x, y, cw, ch), overlay=None,
-                         buttons=[("dip_on.png", "dip_off.png", (sx - x, blk[1] + 26 - y, slot_w, slot_h), 1, 1)])
-            plan.append(entry)
-    assets["dip_on.png"], assets["dip_off.png"] = dip_switch(slot_w, slot_h, True), dip_switch(slot_w, slot_h, False)
-    # operator's settings sheet
-    sx0, sy0, sx1, sy1 = 748, 84, 1258, 588
-    rounded_shadow(im, (sx0, sy0, sx1, sy1), 6, 8, 8, 170)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((sx0, sy0, sx1, sy1), radius=6, fill=(240, 233, 214, 255))
-    d.rectangle((sx0, sy0, sx1, sy0 + 44), fill=(226, 38, 43, 255))
-    ptext(d, ((sx0 + sx1) / 2, sy0 + 22), "OPERATOR SETTINGS", 3, (255, 255, 255, 255), anchor="mm")
-    cols = (sx0 + 16, sx0 + 150, sx0 + 330)
-    yy = sy0 + 64
-    ink, mid = (34, 30, 26, 255), (118, 108, 96, 255)
-    text(d, (cols[0], yy), "SWITCH", 15, mid, face=FONT_BOLD)
-    text(d, (cols[1], yy), "OFF", 15, mid, face=FONT_BOLD)
-    text(d, (cols[2], yy), "ON", 15, mid, face=FONT_BOLD)
-    yy += 14
-    for g, title in enumerate(("DSW1  •  every chip", "DSW2  •  KEYGEN chip and FX bus")):
-        yy += 12
-        d.line((sx0 + 12, yy, sx1 - 12, yy), fill=(196, 186, 166, 255), width=2)
-        yy += 16
-        text(d, (cols[0], yy), title, 17, (226, 38, 43, 255), face=FONT_BOLD)
-        yy += 26
-        for k in range(4):
-            name, off, on = DIP_TEXT[4 * g + k]
-            pid = ids_of("DIPS")[4 * g + k]
-            star = "* " if (pid in BOOL_DEFAULT_ON) else ""
-            text(d, (cols[0], yy), f"{k + 1}  {name.title().replace('Led', 'LED')}", 17, ink, face=FONT_BOLD)
-            text(d, (cols[1], yy), ("" if star else "* ") + off, 15, ink)
-            text(d, (cols[2], yy), star + on, 15, ink)
-            yy += 27
-    yy += 6
-    text(d, (sx0 + 16, sy1 - 30), "* factory setting.  DSW1 works on all eleven chips; LED and Pong on the FX bus.", 13, mid)
-    rects = [f"{bx0 - 36} {y - 6} {4 * pitch + 6} {ch + 12}" for y in ys]
-    return im, plan, [], rects
+DRAW = {"PLAY": play, "CHIP": chip, "ARP": arp, "MACRO": macro, "MACRO 2": macro2, "FX": fx, "BENT": bent}
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# TUI assembly
+# Putting it together
 # ---------------------------------------------------------------------------------------------------------------
-def box(x, y, w, h):
-    return f"{x} {y} {w} {h}"
-
-
-def native(name, typ, data, bounds):
-    return ui.entry(name, typ, data, box(*bounds), "No", "Show", "Always")
-
-
-def frame_of(asset_img, rect, norm, frames):
-    k = round(norm * (frames - 1))
-    w, h = rect[2], rect[3]
-    return asset_img.crop((0, k * h, w, (k + 1) * h))
-
-
-def visible_at_defaults(entry, params):
-    """Evaluate a component's Indexed/RangedEnabling handles at the default parameter values (for the proof)."""
-    by_handle = {p.handle: p for p in params.values()}
-    for h in entry.get("when") or []:
-        parts = h.split("/")
-        lo, hi = (int(parts[1]), int(parts[1])) if parts[0] == "IndexedEnabling" else (int(parts[1]), int(parts[2]))
-        n, p = int(parts[-2]), by_handle[parts[-1]]
-        if not lo <= round(p.default * (n - 1)) <= hi:
-            return False
-    return True
-
-
-def build_page(name, bg, plan, extra, params, assets, defs, focus_colour):
-    proof = bg.copy()
-    children = []
-    for n_cell, entry in enumerate(plan + extra):
-        pid = entry["pid"]
-        p = params[pid]
-        x, y, w, h = entry["cell"]
-        shown = visible_at_defaults(entry, params)
-        kids = []
-        if entry.get("focus", True):
-            kids.append(ui.entry("focus", "Focus", ui.focus_data(focus_colour), box(0, 0, w, h), "No", "Show", "WhenFocussed"))
-        norm = p.default
-        for key in ("knob", "readout"):
-            if entry.get(key):
-                fn, rect = entry[key]
-                frames = assets[fn].height // rect[3]
-                drag = entry.get("drag") if key == "knob" else "Vertical"
-                kids.append(native(key, "Knob", ui.knob_filmstrip_data(fn, frames, drag), rect))
-                if shown:
-                    proof.alpha_composite(frame_of(assets[fn], rect, norm, frames), (x + rect[0], y + rect[1]))
-        n_opts = len(p.choices) if p.choices else 0
-        for on, off, rect, bid, group in entry.get("buttons", []):
-            kids.append(native(f"button {bid}", "Button", ui.button_data(on, off, bid, group), rect))
-            if group == 1:
-                active = norm >= .5
-            else:
-                active = round(norm * (n_opts - 1)) == bid
-            if shown:
-                proof.alpha_composite(assets[on if active else off], (x + rect[0], y + rect[1]))
-        overlay = entry.get("overlay")
-        actions = ui.control_actions(overlay) if overlay else [ui.action("Mouse Down", "Q-Link", "Data")]
-        cname = f"{name.lower()} {pid} {n_cell}"
-        defs[cname] = ui.component_definition(actions, kids, "00000000")
-        children.append(ui.entry(p.name if entry.get("focus", True) else p.name + " menu", cname,
-                                 ui.obj(("version", 1), ("handleName", "Data")), box(x, y, w, h),
-                                 "Yes" if entry.get("focus", True) else "No", "Hide", "Always",
-                                 remap=[("Data", p.handle)], invalidating=entry.get("when")))
-    return proof, children
-
-
-def bent_proof(bg, params, assets):
-    proof = bg.convert("RGBA")
-    for wd in board.widgets(SPEC):
-        p = params[wd["param"]]
-        if wd["kind"] == "bknob":
-            s, i = wd["size"], round(p.default * 126)
-            im = assets["knob_bend.png"].crop((0, i * s, s, (i + 1) * s))
-            text(ImageDraw.Draw(proof), (wd["vx"], wd["vy"] + wd["vh"] // 2), p.display, 27, (238, 234, 224), face=FONT_BOLD)
-        elif wd["kind"] == "bseg":
-            active = round(p.default * (wd["n"] - 1)) == wd["idx"]
-            im = assets[wd["img"] + ("_on.png" if active else "_off.png")]
-        else:
-            im = assets["bend_sw_on.png" if p.default >= .5 else "bend_sw_off.png"]
-        proof.alpha_composite(im, (wd["x"], wd["y"]))
-    return proof
-
-
-def bent_keycap(w, h, caption, on):
-    im = Image.new("RGBA", (w * 2, h * 2))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), radius=8, fill=board.RED if on else (50, 50, 54),
-                        outline=(146, 144, 137) if on else (99, 99, 95), width=2)
-    size = 22
-    while size > 12 and font(size * 2, FONT_BOLD).getlength(caption) > (w - 8) * 2:
-        size -= 1
-    text(d, (w, h), caption, size * 2, (238, 234, 224), anchor="mm", face=FONT_BOLD)
-    return im.resize((w, h), Image.Resampling.LANCZOS)
-
-
-def bent_extras(bg):
-    """Keygen-ness on the board: a socketed EPROM with a hand-written label and a tiny greetz LCD."""
-    im = bg.convert("RGBA")
-    d = ImageDraw.Draw(im)
-    # EPROM with UV window, in the free left margin
-    ex, ey, ew, eh = 38, 296, 92, 40
-    d.rectangle((ex - 4, ey - 4, ex + ew + 4, ey + eh + 4), fill=(30, 26, 22, 255))
-    d.rectangle((ex, ey, ex + ew, ey + eh), fill=(46, 44, 46, 255))
-    for k in range(9):
-        d.rectangle((ex + 6 + k * 9, ey - 8, ex + 10 + k * 9, ey - 4), fill=(196, 196, 200, 255))
-        d.rectangle((ex + 6 + k * 9, ey + eh + 4, ex + 10 + k * 9, ey + eh + 8), fill=(196, 196, 200, 255))
-    d.ellipse((ex + 30, ey + 6, ex + 62, ey + 34), fill=(120, 126, 150, 255), outline=(200, 200, 210, 255))
-    lab = Image.new("RGBA", (70, 24), (246, 240, 220, 255))
-    ld = ImageDraw.Draw(lab)
-    text(ld, (35, 12), "keygen", 17, (40, 40, 160, 255), anchor="mm", face=FONT_MARKER)
-    lab = lab.rotate(4, expand=True, resample=Image.Resampling.BICUBIC)
-    im.alpha_composite(lab, (ex + 12, ey + 10))
-    return im
+def assemble(path):
+    params = metadata(path)
+    check_layout()
+    controls = json.loads((PROJECT / "build/chip_controls.json").read_text(encoding="utf-8"))
+    if [c["name"] for c in controls["chips"]] != CHIPS:
+        raise ValueError("build/chip_controls.json chip list differs from make_skin.CHIPS")
+    s = Skin(params, controls)
+    s.films_cache = {}
+    for name, bipolar in (("knob overlay", False), ("pitch overlay", True)):
+        s.defs[name] = ui.overlay_component("KnobOverlay", ui.knob_overlay_data(bipolar), "ff262728")
+    tabs, maps = [], []
+    for (name, ids), (key, sub) in zip(PAGES, KEYS):
+        g = DRAW[name](s)
+        g.helps()
+        if g.count != len(ids):
+            raise ValueError(f"{name}: {g.count} controls drawn, {len(ids)} on the Q-Links")
+        small = g.bg.big()
+        bg = Image.new("RGBA", (1280, 628), small.getpixel((small.width - 1, small.height - 1)))
+        bg.paste(small.crop((0, 0, 1, small.height)), (0, 0)); bg.paste(small, (1, 0)); bg.paste(small.crop((small.width - 1, 0, small.width, small.height)), (1279, 0))
+        bg.paste(bg.crop((0, 626, 1280, 627)), (0, 627))
+        gc_mark.stamp(bg, *MARK, (226, 38, 43))
+        file = f"bg {name.lower()}.png"
+        s.assets[file] = bg.convert("RGB")
+        tabs.append(ui.obj(("version", 1), ("tabName", TAB_NAMES[name]), ("fnKeyIndex", key), ("fnKeySubIndex", sub),
+                           ("componentDefinition", ui.component_definition([], g.under + g.cells + g.over, "ff101012", bg_image=file)),
+                           ("qlinkBoundsData", g.rects)))
+        slots = {ui.slot_qlink(i // 4, i % 4): params[pid].index for i, pid in enumerate(ids)}
+        maps.append(ui.obj(("Tab", key + 1), ("SubTab", sub + 1), ("Bank Direction", "RowTopDown"),
+                           ("Q-Links", ui.Obj((f"Q-Link {q}", slots.get(q, -1)) for q in range(1, 17)))))
+    reps = [ui.obj(("key", p.handle), ("value", p.choices)) for p in params.values() if p.is_discrete]
+    info = ui.obj(("version", 1), ("type", "CompleteDescription"))
+    tui = ui.obj(("pageData", ui.obj(("version", 1), ("componentDefinitions", ui.obj(("version", 2), ("importFiles", []),
+                 ("localComponentDefinitions", [ui.obj(("key", n), ("value", v)) for n, v in s.defs.items()]))),
+                 ("replacementStrings", reps), ("info", info), ("tabs", tabs))))
+    # Program mode keeps the first 16 parameters, as every version before it.
+    qlinks = ui.obj(("version", 4), ("info", info), ("Screen Mode Q-Links", ui.obj(("version", 4), ("map", maps))),
+                    ("Program Mode Q-Links", ui.Obj((f"Q-Link {q + 1}", q) for q in range(16))))
+    used = set()
+    ui.referenced_images(tui, used)
+    if used != set(s.assets):
+        raise ValueError(f"Unmatched UI assets: {sorted(used ^ set(s.assets))}")
+    return s, tui, qlinks
 
 
 def generate(path):
-    params = metadata(path)
-    check_layout()
-    use_board_fonts()
-    assets = {"knob_bend.png": board.knob_strip(), "bend_sw_off.png": board.bend_switch(False),
-              "bend_sw_on.png": board.bend_switch(True)}
-    for wd in board.widgets(SPEC):
-        if wd["kind"] == "bseg":
-            for state in ("off", "on"):
-                assets[f'{wd["img"]}_{state}.png'] = bent_keycap(wd["w"], wd["h"], wd["text"], state == "on")
-    assets["knob_console.png"] = knob_strip(112, "console")
-    assets["knob_tracker_s.png"] = knob_strip(92, "tracker")
-    assets["knob_keygen.png"] = knob_strip(120, "keygen")
-    assets["cart_strip.png"] = cartridge_strip(160, 184)
-    defs = {name: ui.overlay_component("KnobOverlay", ui.knob_overlay_data(bipolar), "ff262728")
-            for name, bipolar in (("knob overlay", False), ("pitch overlay", True))}
-    builders = {"MAIN": (main_page, "ffe2262b"), "ARP": (arp_page, "ffffe05c"), "CHIP": (chip_page, "ff3cdcff"),
-                "FX": (fx_page, "ffffb03c"), "DIPS": (dips_page, "ffffffff"),
-                "MACRO": (macro_page, "ff78ffbe"), "MACRO 2": (macro2_page, "ff78ffbe")}
-    proofs, tabs, sdk_pages = {}, [], []
-    for t, (name, ids) in enumerate(PAGES):
-        if name == "BENT":
-            bg = bent_extras(board.render_page(SPEC))
-            more, children, rects = board.tui_page(SPEC, lambda pid: params[pid].handle)
-            defs.update(more)
-            proof = bent_proof(bg, params, assets)
-        else:
-            fn, focus = builders[name]
-            bg, plan, extra, rects = fn(params, assets)
-            if name != "CHIP" and [e["pid"] for e in plan] != ids:
-                raise ValueError(f"{name}: drawn cells do not follow the Q-Link order")
-            proof, children = build_page(name, bg, plan, extra, params, assets, defs, focus)
-        filename = f"bg_{name.lower().replace(' ', '_')}.png"
-        assets[filename] = bg.convert("RGB")
-        proofs[f"ChipCore - {name}.png"] = proof.convert("RGB")
-        tabs.append(ui.obj(("version", 1), ("tabName", name), ("fnKeyIndex", t), ("fnKeySubIndex", 0),
-                           ("componentDefinition", ui.component_definition([], children, "ff101012", bg_image=filename)),
-                           ("qlinkBoundsData", rects)))
-        sdk_pages.append(ui.Page(name, [ui.Control("knob", params[pid]) for pid in ids]))
-    reps = [ui.obj(("key", p.handle), ("value", p.choices)) for p in params.values() if p.is_discrete]
-    tui = ui.obj(("pageData", ui.obj(("version", 1),
-                 ("componentDefinitions", ui.obj(("version", 2), ("importFiles", []),
-                  ("localComponentDefinitions", [ui.obj(("key", k), ("value", v)) for k, v in defs.items()]))),
-                 ("replacementStrings", reps), ("info", ui.obj(("version", 1), ("type", "CompleteDescription"))),
-                 ("tabs", tabs))))
-    qlinks = ui.build_qlinks(sdk_pages, list(params.values()), "rows")
-    referenced = set()
-    ui.referenced_images(tui, referenced)
-    if referenced != set(assets):
-        raise ValueError(f"Unmatched UI assets: {sorted(referenced.symmetric_difference(assets.keys()))}")
-    skins, previews = PROJECT / "skins", PROJECT / "docs/skin-preview"
-    for folder in (skins, previews):
-        folder.mkdir(parents=True, exist_ok=True)
-        for old in folder.glob("*.png"):
-            old.unlink()
-    for folder, images in ((skins, assets), (previews, proofs)):
-        for filename, im in images.items():
-            im.save(folder / filename, optimize=True)
-    for filename, doc in (("TUI.json", tui), ("Q-Links.json", qlinks)):
-        (skins / filename).write_bytes((ui.dump_json(doc) + "\n").encode())
-    print(f"ChipCore: {len(PAGES)} pages, {sum(len(i) // 4 for _, i in PAGES)} Q-Link rows, {len(params)} parameters; "
-          f"{'host metadata' if path.is_file() else 'pre-build defaults'}.")
-    print(f"Skin: {skins}\nPreviews: {previews}")
+    s, tui, qlinks = assemble(path)
+    skins = PROJECT / "skins"
+    skins.mkdir(exist_ok=True)
+    for old in skins.glob("*.png"):
+        old.unlink()
+    for name, im in s.assets.items():
+        im.save(skins / name, optimize=True)
+    for name, doc in (("TUI.json", tui), ("Q-Links.json", qlinks)):
+        (skins / name).write_bytes((ui.dump_json(doc) + "\n").encode())
+    mb = sum(im.width * im.height * 4 for im in s.assets.values()) / 1e6
+    print(f"ChipCore skin: {len(PAGES)} pages, {len(s.assets)} pictures, {mb:.0f} MB unpacked, {len(s.defs)} components, "
+          f"TUI.json {(skins / 'TUI.json').stat().st_size // 1024} KB")
 
 
-def fader_strip(w, h, frames=49):
-    """Vertical pitch fader: a chunky tracker cap that rides a slot; centre detent at frame 24."""
-    strip = Image.new("RGBA", (w, h * frames))
-    cap_h = 26
-    for f in range(frames):
-        im = Image.new("RGBA", (w, h))
-        d = ImageDraw.Draw(im)
-        d.rectangle((w // 2 - 3, 6, w // 2 + 3, h - 6), fill=(4, 6, 12, 255))
-        y = round(6 + (h - 12 - cap_h) * (1 - f / (frames - 1)))
-        bevel(d, (6, y, w - 7, y + cap_h), (220, 228, 246, 255), (40, 48, 76, 255), (150, 166, 210, 255), 2)
-        d.line((10, y + cap_h // 2, w - 11, y + cap_h // 2), fill=(255, 224, 92, 255) if f != 24 else (255, 255, 255, 255), width=3)
-        strip.paste(im, (0, f * h))
-    return strip
+PROOFS = {  # docs/skin-preview: the page at its defaults, and the states worth looking at
+    "PLAY": {"": []}, "CHIP": {"": [], "HOME 64": ["Chip=6581"], "KEYGEN": ["Chip=Keygen"]},
+    "ARP": {"": ["Run=On", "Arp Light=0.5"]}, "MACRO": {"": ["Vol Macro=Loop 1", "Vol Light=0.375"]},
+    "MACRO 2": {"": ["Shape Macro=Loop 1", "Shape Light=0.25"]}, "FX": {"": ["Echo=0.4"]}, "BENT": {"": ["Bend=On", "Data Line=0.5", "Gate Tear=0.3"]}}
+
+
+def proofs(path):
+    """Page pictures drawn by the SDK's own skin renderer from the finished files, so they show what is really there."""
+    import shutil
+    import subprocess
+    import tempfile
+    out = PROJECT / "docs/skin-preview"
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.png"):
+        old.unlink()
+    trouble = []
+    with tempfile.TemporaryDirectory(dir=PROJECT / "build") as tmp:
+        folder = Path(tmp) / "GreasyCratez - VST - ChipCore"
+        shutil.copytree(PROJECT / "skins", folder / "Plugin Skins")
+        shutil.copy(PROJECT / "plugin.json", folder)
+        jobs = [(n, name, state, sets) for n, (name, _) in enumerate(PAGES) for state, sets in PROOFS[name].items()]
+
+        def draw(job):
+            n, name, state, sets = job
+            shots = Path(tmp) / f"shots {n} {state}".strip()
+            cmd = [sys.executable, str(SDK / "tools/preview_ui.py"), str(folder), "--file", "TUI.json", "--params", str(path), "--no-states", "--out", str(shots)]
+            r = subprocess.run(cmd + [a for v in sets for a in ("--set", v)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            pages = sorted(shots.glob("*.png"))
+            if r.returncode or len(pages) != len(PAGES):
+                raise SystemExit(f"preview_ui.py: {name} {state}: {len(pages)} pages\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+            shutil.copy(pages[n], out / f"ChipCore - {name}{' ' + state if state else ''}.png")
+            return [l for l in r.stdout.splitlines() if l.startswith(("WARN", "ERROR"))]
+        with ThreadPoolExecutor(4) as pool:
+            for lines in pool.map(draw, jobs):
+                trouble += lines
+    for l in sorted(set(trouble)):
+        print(l)
+    print("Previews:", out)
+    if trouble:
+        raise SystemExit("preview_ui.py has warnings; fix the skin")
 
 
 def check(path):
-    """SDK skin validation, then touch bindings vs Q-Link bindings (each a different file)."""
+    """SDK skin validation, then: every control on one page, its touch cell and its Q-Link the same parameter."""
     import validate
     params = metadata(path)
     check_layout()
@@ -1484,24 +1099,23 @@ def check(path):
         raise SystemExit(f"Skin validation: {report.errors} errors, {report.warnings} warnings")
     tabs = json.loads((skins / "TUI.json").read_text(encoding="utf-8"))["pageData"]["tabs"]
     maps = json.loads((skins / "Q-Links.json").read_text(encoding="utf-8"))["Screen Mode Q-Links"]["map"]
-    if len(tabs) != len(PAGES) or len(maps) != len(PAGES):
+    if not len(tabs) == len(maps) == len(PAGES):
         raise ValueError("Unexpected number of touch or Q-Link pages")
-    for (name, ids), tab, qmap in zip(PAGES, tabs, maps):
-        expected = [params[pid].index for pid in ids]
+    for (name, ids), key, tab, qmap in zip(PAGES, KEYS, tabs, maps):
         slots = qmap["Q-Links"]
-        n = len(ids)
-        row_indices = [slots[f"Q-Link {ui.slot_qlink(i // 4, i % 4)}"] for i in range(n)]
-        bindings = {a["value"] for c in tab["componentDefinition"]["componentsData"]
-                    for a in c["handle remapping"]["map"] if a["key"] == "Data"}
-        want = {params[pid].handle for pid in ids} | ({params["chip"].handle} if name == "CHIP" else set())
-        if (tab["tabName"] != name or qmap["Bank Direction"] != "RowTopDown" or row_indices != expected
-                or any(slots[f"Q-Link {i}"] != -1 for i in range(1, 17 - n)) or len(tab["qlinkBoundsData"]) != n // 4
-                or bindings != want):
+        rows = [slots[f"Q-Link {ui.slot_qlink(i // 4, i % 4)}"] for i in range(16)]
+        cells = [c for c in tab["componentDefinition"]["componentsData"] if c["bounds"]["acceptsHWFocus"] == "Yes"]
+        touch = [a["value"] for c in cells for a in c["handle remapping"]["map"]]
+        if (rows != [params[i].index for i in ids] + [-1] * (16 - len(ids)) or touch != [params[i].handle for i in ids]
+                or (tab["fnKeyIndex"], tab["fnKeySubIndex"]) != key or (qmap["Tab"] - 1, qmap["SubTab"] - 1) != key
+                or qmap["Bank Direction"] != "RowTopDown" or len(tab["qlinkBoundsData"]) != len(ids) // 4):
             raise ValueError(f"{name}: touch and Q-Link assignments do not match the layout rows")
-        with Image.open(PROJECT / "docs/skin-preview" / f"ChipCore - {name}.png") as proof:
-            if proof.size != (W, H):
-                raise ValueError(f"Wrong preview dimensions for {name}: {proof.size}")
-    print(f"Validated all {len(params)} touch bindings, {sum(len(i) // 4 for _, i in PAGES)} Q-Link banks and {len(PAGES)} page previews.")
+        for i, c in enumerate(cells):               # each cell lies inside its own Q-Link rectangle
+            x, y, w, h = map(int, c["bounds"]["bounds"].split())
+            rx, ry, rw, rh = map(int, tab["qlinkBoundsData"][i // 4].split())
+            if not (rx <= x and ry <= y and x + w <= rx + rw and y + h <= ry + rh):
+                raise ValueError(f"{name}: {ids[i]} is outside its Q-Link frame")
+    print(f"Validated {len(IDS)} touch cells and Q-Links on {len(PAGES)} pages.")
 
 
 if __name__ == "__main__":
@@ -1509,6 +1123,12 @@ if __name__ == "__main__":
     ap.add_argument("--params", type=Path, help="host_sim dump (default: build/params.json when present)")
     ap.add_argument("--check", action="store_true", help="validate the existing skin without writing files")
     args = ap.parse_args()
+    dump = args.params or PROJECT / "build/params.json"
     if args.params and not args.params.is_file():
         ap.error(f"Cannot read {args.params}")
-    (check if args.check else generate)(args.params or PROJECT / "build/params.json")
+    if args.check:
+        check(dump)
+    else:
+        generate(dump)
+        check(dump)
+        proofs(dump)

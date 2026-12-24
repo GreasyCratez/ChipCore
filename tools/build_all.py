@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproduce the MPC release candidate from source. No upload or device access."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -39,11 +40,17 @@ def compiler():
 
 def tests():
     cxx = compiler()
-    for name in ("console_test", "psg_test", "instrument_test", "macro_test", "realtime_test"):
+
+    def one(name):
         binary = OUT / (name + EXE)
         run(cxx + ["-std=c++17", "-O2", "-Wall", "-Wextra", "-I.", "-Icore",
                    ROOT / "tests" / (name + ".cpp"), "-o", binary])
         run([binary], name + ".log")
+
+    names = ["console_test", "psg_test", "instrument_test", "macro_test"]
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:      # independent programs, one log each
+        list(pool.map(one, names))
+    one("realtime_test")                                               # measures time: alone on the machine
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"])
 
 
@@ -85,12 +92,9 @@ def main():
     run([sys.executable, ROOT / "tools/make_skin.py"])
     screenshot = ROOT / "docs/screenshots/chipcore.png"
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    catalog_screenshot(ROOT / "docs/skin-preview/ChipCore - MAIN.png", screenshot)
+    catalog_screenshot(ROOT / "docs/skin-preview/ChipCore - PLAY.png", screenshot)
     report = run(build, "validate.log")
-    # The SDK 1.2 validator's "controls smaller than 48 x 48 px" warning is accepted: the console skin's small touch
-    # buttons (BENT pins, tracker cells) are by design and were device-tested; any other warning still stops the build.
-    other = [l for l in re.findall(r"^WARN.*$", report, re.M) if "controls smaller than 48 x 48" not in l]
-    if "0 errors" not in report or other:
+    if "0 errors" not in report or re.search(r"^WARN", report, re.M):
         sys.exit("Missing clean SDK validation; not packaging.")
     sim = SDK / ".sdk-tools" / ("host_sim" + EXE)
     lib = OUT / "native" / ("chipcore" + EXT)
@@ -98,6 +102,7 @@ def main():
     run(compiler() + ["-std=c++17", "-O2", "-I" + str(SDK / "framework"),
                       "tests/mpc_parity.cpp", "-o", parity] + (["-ldl"] if sys.platform.startswith("linux") else []))
     run([parity, lib], "mpc_parity.log")
+    run([sys.executable, "tests/compat.py"], "compat.log")             # projects saved in 0.4.1 open and sound the same
     report = run([sim, lib, "test", "--playing", "--notes", "52,59,64", "--wav", OUT / "test.wav"],
                  "host_sim.log")
     if not re.search(r"Result: PASS\s+\(\d+ passed, 0 warnings, 0 failures\)", report):

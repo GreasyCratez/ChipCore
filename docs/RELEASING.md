@@ -35,7 +35,7 @@ legal in a folder name).
    (`bench-<id>.txt` in a repo that ships more than one plugin). `release.py` passes it on, so the release lists the
    CPU figure the catalog asks for. A PC run says nothing about an MPC, so only commit a device run.
 4. **Screenshot.** `build_all.py` writes `docs/screenshots/chipcore.png` (1280 x 640) from the offline render of the
-   MAIN page. It has no manufacturer names or logos. Pin the `screenshot` URL in `catalog/chipcore.json` to the new tag.
+   PLAY page. It has no manufacturer names or logos. Pin the `screenshot` URL in `catalog/chipcore.json` to the new tag.
 5. **Release files.** `python tools/release.py` checks the catalog entry, then makes `release/chipcore/`:
    `ChipCore-<v>-mpc-armv7.zip` (32-bit MPCs), `ChipCore-<v>-mpc-aarch64.zip` (64-bit MPCs),
    `ChipCore-<v>-mpc-sdk.zip` (one folder for copying by hand), `SHA256SUMS.txt`, `catalog_check.txt` (must say

@@ -1,30 +1,55 @@
-# ChipCore touch panel (0.4.0)
+# ChipCore touch panel (0.5.0)
 
-Eight function keys: **MAIN, ARP, CHIP, FX, DIPS, BENT, MACRO, MACRO 2**. On every page the four controls across a row are one Q-Link bank, left to right (`RowTopDown`; two banks per page, three on ARP and CHIP). The look is an early home console running a cracktro: grey console plastic, a green-phosphor CRT, a cartridge, a bevelled pattern editor, a keygen window over copper bars, a rack-unit effects bus, a cartridge board with DIP switches, and the family BENT board.
+Pixel art on one grid: 426 x 209 cells of 3 x 3 px (`tools/pixels.py`), drawn in code. Six function keys, seven pages:
+**PLAY, CHIP, ARP, MACRO (+ MACRO 2), FX, BENT**.
 
-| Page | Bank 1 | Bank 2 | Look |
-|---|---|---|---|
-| MAIN | Volume, Level, Shape, Decay | Noise Rate, Chip, Lane, Stack | console deck; the CRT menu picks the chip (11 radio lines bound to Chip); the cartridge in the Chip cell is an 11-frame film strip; Lane / Stack are rubber pill buttons |
-| ARP | Step 1–4 | Length, Ticks, Clock, Run; bank 3: Arp Mode, Arp Order, Vibrato, Vib Speed | bevelled tracker in three rows; vertical 49-position faders with a centre detent; readouts show the offset and its interval name; Clock, Arp Mode and Arp Order are button grids |
-| CHIP | Chip A–D | Chip E–H; bank 3: Serial, PWM Depth, Filter Sweep, Sweep Time | the keygen window over copper bars. Dynamic: the chip name, the info line, each slot's title / hint and the "Q-Link bank" label of row 1 are radio images bound to Chip (off image transparent, so only the selected chip's image shows; a tap re-selects the same chip). Each register family has its own knob + 16-frame readout per slot, shown with `IndexedEnabling` / `RangedEnabling` on Chip. On KEYGEN the top row shows the 0.2.0 controls (bank 3) |
-| FX | Echo, Echo Ticks, Echo Fdbk, Echo Damp | Crush, Downsample, Cutoff, Resonance | dark rack unit with screws, console knobs, amber readouts |
-| DIPS | Velocity, Mono, Glide, Bounce (DSW1) | Key Sync, LED Filter, Wide, Echo Pong (DSW2) | green cartridge board, two blue DIP blocks (slider up = ON), gold edge connector, an operator's settings sheet |
-| MACRO | Vol Step 1–4 | Vol Step 5–8; bank 3 and 4: Pitch Step 1–4, 5–8 | teal tracker panel; eight 16-position volume faders over a readout (value and percent), eight 49-position pitch faders with a centre detent (value and interval) |
-| MACRO 2 | Shape Step 1–4 | Shape Step 5–8; bank 3: Vol Macro, Pitch Macro, Shape Macro, Macro Speed | the shape lane as 4-position faders, then four tracker knobs with LCD readouts (OFF / ONCE / LOOP 1–8, ticks per step) |
-| BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend | `bent_board.py` (MoodRing master, unchanged), REV GC-18, umber, pixel moth, cracktro marker notes and a `keygen` EPROM |
+**Locked by the owner (2026-12-22): MACRO 2 keeps its structure, its order and the placement of its sliders.** It is the
+model for the other pages: eight sliders in two groups of four, four wide knob cells below. For that reason ChipCore's
+Q-Links are rows (`RowTopDown`), not the house's columns.
 
-Every number on MAIN, ARP, CHIP and FX is a film strip in the 5×7 pixel font drawn by `make_skin.py` (frame k = normalised k/(n−1), one frame per value), so readouts look like the hardware rather than the MPC's system font. Widgets used: `Knob` film strips, `Button`, `Focus`, `KnobOverlay` (double-tap a knob). No `MenuOverlay` (it is blank for third-party plugins).
+| Key | Page | Row 1 | Row 2 | Row 3 | Row 4 |
+|---|---|---|---|---|---|
+| 1 | PLAY | Chip, Lane, Shape, Volume | Level, Decay, Noise Rate, Stack | Velocity, Mono, Glide, Bounce | |
+| 2 | CHIP | Chip A-D | Chip E-H | Serial, PWM Depth, Filter Sweep, Sweep Time | |
+| 3 | ARP | Step 1-4 | Length, Ticks, Clock, Run | Arp Mode, Arp Order, Vibrato, Vib Speed | |
+| 4 | MACRO | Vol Step 1-4 | Vol Step 5-8 | Pitch Step 1-4 | Pitch Step 5-8 |
+| 4, second page | MACRO 2 | Shape Step 1-4 | Shape Step 5-8 | Vol, Pitch, Shape Macro, Macro Speed | |
+| 5 | FX | Echo, Echo Ticks, Echo Fdbk, Echo Damp | Crush, Downsample, Cutoff, Resonance | Key Sync, LED Filter, Wide, Echo Pong | |
+| 6 | BENT | Clock Lift, Data Line, Row Short, Tick Drag | Gate Tear, Bus Bleed, Pins, Bend | | |
 
-Previews (1280 × 628, the tab area only): [MAIN](skin-preview/ChipCore%20-%20MAIN.png), [ARP](skin-preview/ChipCore%20-%20ARP.png), [CHIP](skin-preview/ChipCore%20-%20CHIP.png) (2A03 shown), [FX](skin-preview/ChipCore%20-%20FX.png), [DIPS](skin-preview/ChipCore%20-%20DIPS.png), [BENT](skin-preview/ChipCore%20-%20BENT.png).
+## How a page is built
 
-Not checked on the MPC: the CHIP page's conditional components and Chip-bound title images (0.3.0); whether the Q-Link popup shows the chip-specific value text (formatValue) or the neutral 0–15 replacement strings; image memory (about 130 MB decoded for all pages, 0.2.0 was about 106 MB). Also not checked separately: the CRT menu is a second component bound to Chip outside the Q-Link frames (the cartridge cell is the Q-Link target); readout film strips are also draggable.
+- **Background:** one 1280 x 628 picture with everything that never changes (plates, rulers, empty read-outs).
+- **under:** pictures that follow a value (read-outs, waves, platforms, critters). They take no touches.
+- **cells:** the 84 controls, transparent, each with its own slider, knob or switch and a focus frame; also the shelf of
+  machines, the voice list and the lane switches above a lane.
+- **over:** tape on a control that does nothing right now, and the lit step titles. Touches go through.
+
+A picture that depends on more than one value (machine, voice, a switch) lists each condition in
+`additionalInvalidatingHandles`; all of them must hold. `IndexedEnabling` is one value, `RangedEnabling` a range.
+
+Five values after the 84 controls exist only for the screen (`src/ChipCore.cpp`): `ui_arp`, `ui_vol`, `ui_pitch`,
+`ui_shape` (the playing step, 0 = none) and `ui_help` (which control was turned last). They are not automatable, are
+reported at most 20 times a second and only when they change, and never touch the sound.
+
+Unpacked pictures: about 106 MB for all pages (0.4.1: 142 MB). `make_skin.py` prints the figure.
+
+Previews (the tab area, drawn by the SDK's `preview_ui.py` from the finished skin files) are in `docs/skin-preview/`.
+
+**Not checked on an MPC yet:** the look on the real screen, the speed of the moving lights and the help line, loading
+time, and touch on the small lane labels.
 
 ## Rebuild
 ```shell
-python tools/make_skin.py          # uses build/params.json from a native build when present
+python tools/make_skin.py          # uses build/params.json from a native build; also draws the previews
 python tools/make_skin.py --check  # SDK validator + touch/Q-Link binding check
 ```
-`ui.json` is the page / row source and must match `PAGES` in `make_skin.py` (checked). `skins/` is generated. The CHIP page reads `build/chip_controls.json`, which `tools/build_all.py` writes from `core/chip_controls.h` (`tools/dump_controls.cpp`), so the register names and values on screen always match the engine.
+`ui.json` is the page / row source and must match `PAGES` in `make_skin.py` (checked). `skins/` is generated. The CHIP
+page reads `build/chip_controls.json`, which `tools/build_all.py` writes from `core/chip_controls.h`, so the register
+names and values on screen always match the engine. Which registers do nothing on which voice is the `OFF` table in
+`make_skin.py`, measured on the 0.4.1 engine.
 
 ## Artwork and licences
-All artwork is drawn in code (`tools/make_skin.py`): no photos, no external bitmaps, no console maker's logos or names. `tools/bent_board.py` is the unchanged family master; `tools/bent_spec.py` registers GC-18 and the 0.2.0 marker notes. Fonts: Barlow Semi Condensed and Sedgwick Ave (SIL OFL, in `tools/fonts/`); the pixel font is original.
+All artwork and the pixel font are original and drawn in code: no photos, no bitmaps from elsewhere, no console maker's
+logos or names. The Greasy.wtf mark is drawn by `tools/gc_mark.py`. `tools/bent_board.py`,
+`tools/bent_spec.py` and `tools/fonts/` belong to the 0.4.1 skin and are no longer used.
